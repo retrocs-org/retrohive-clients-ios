@@ -1,27 +1,25 @@
 # Changelog
 
-## 1.0.0 — 2026-08-22
+## 1.0.0
 
-First published release. The iOS app for a RetroHive instance.
-
-### Browsing
-- Software, hardware, video and audio, each in its own tab
-- Search, with filters for platform, wanted and sold
+- Software, hardware, video and audio tabs
+- Search, with platform, wanted and sold filters
 - Cover art, with a full-screen viewer
-- Several instances and libraries, switched from the bar
-
-### Entries
-- Add, edit and delete, with fields shaped to what the entry is
-- Barcode scanning, to find a release or to file a new one
+- Several instances, switched from the account menu
+- Library switching
+- Add, edit and delete entries
+- Barcode scanning
 - Photographs from the camera or the library
-- Metadata and valuation lookups, with a review step
+- Metadata lookups with a review step
+- Valuation lookups
+- A price chart against what was paid
 - Purchase and sale, each with a date picker and its own currency
-- A price chart, against what was paid
-
-### Administration
-- Instance libraries, users, statistics and logs
+- Instance libraries
+- Instance users
+- Instance statistics
+- Instance logs
 - Library settings, for libraries you own
-
-### Account
-- Profile, notifications, API tokens and appearance
+- Profile and notification preferences
+- API tokens
+- Appearance settings
 - Sign in with a password or an instance token
