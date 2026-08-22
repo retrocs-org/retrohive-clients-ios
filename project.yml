@@ -1,0 +1,129 @@
+# The Xcode project, generated rather than committed.
+#
+# An .xcodeproj is a large XML file that Xcode rewrites constantly, names your
+# paths and team id in, and produces unreadable diffs. This describes the same
+# thing in thirty lines, so `xcodegen generate` gives everybody an identical
+# project and nobody merges one by hand.
+name: RetroHive
+
+options:
+  bundleIdPrefix: se.retrohive
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+targets:
+  RetroHive:
+    type: application
+    platform: iOS
+    # App holds @main; RetroHive is everything else. A package cannot build an
+    # iOS app bundle, so both are compiled into this target rather than one
+    # depending on the other.
+    sources:
+      - App
+      - RetroHive
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: se.retrohive.app
+        # The client's own version, which is not the server's.
+        #
+        # They are different pieces of software released on different days: the
+        # backend is 0.5, this is 0.4, the Android client is 0.1. A single number
+        # across all three would say a client had changed when only the server
+        # had, and the About screen shows both so a bug report can name each.
+        MARKETING_VERSION: "1.0.0"
+        # A literal, deliberately, and overridden by the Makefile.
+        #
+        # This read ${BUILD_NUMBER:-0} for one build. xcodegen substitutes
+        # ${VAR} from the environment but not the `:-default` form, so the value
+        # reached CFBundleVersion with the shell syntax still in it - and an
+        # invalid CFBundleVersion is not a build error. iOS accepts the bundle,
+        # launches it, and kills the process, which arrives as "Test crashed with
+        # signal kill before establishing connection" and says nothing about a
+        # version number.
+        #
+        # So the number never comes from a substitution that can fail. It is a
+        # valid literal here, and `make` passes the real one from the BUILD file
+        # as a build setting on the command line. Building through Xcode by hand
+        # gets this number instead - stale, and always launchable, which is the
+        # right way round for the two failure modes.
+        CURRENT_PROJECT_VERSION: "1"
+        # No GENERATE_INFOPLIST_FILE: there is an Info.plist below, and asking
+        # Xcode to synthesise one as well is two sources for the same file.
+        TARGETED_DEVICE_FAMILY: "1,2"
+        # Signed, but to nobody: "-" is ad-hoc, which needs no team and no
+        # account. Signing used to be switched off here, on the reasoning that
+        # the simulator does not check - true, and it also meant the app was
+        # built with no entitlements, and the keychain decides what an app may
+        # read by looking at exactly those. Every token save failed with -34018.
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_ENTITLEMENTS: RetroHive.entitlements
+        # The icons, from Assets.xcassets rather than loose files.
+        #
+        # Loose PNGs plus a hand-written CFBundleIcons is the old way and it did
+        # not work here: xcodegen puts a folder of resources into a subdirectory
+        # of the bundle, iOS looks for icon files at the root, so it found none -
+        # a grey placeholder on the home screen and setAlternateIconName
+        # refusing outright. A catalog is also the only route that still works
+        # for alternates on current iOS.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: RVIconLight RVIconDeep RVIconCandy
+        # Without this only the primary set is compiled in, and the alternates
+        # are named in the plist but absent from the bundle.
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: "YES"
+    info:
+      # Generated from here on every `xcodegen generate`, which means App/Info.plist
+      # is an output and editing it is pointless: the next `make` overwrites it.
+      #
+      # That is not a detail. The camera usage description was added to that file
+      # by hand and wiped before every build, so the app touched the camera
+      # without one and iOS killed it - which looked exactly like a crash in the
+      # picker, and was not.
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: RetroHive
+        UILaunchScreen: {}
+
+        # Why the app wants these. Without them iOS terminates the process the
+        # moment the camera or the library is touched; there is no error to catch.
+        NSCameraUsageDescription: >-
+          To photograph a box, a label or a serial number and attach it to an
+          entry, and to read a barcode.
+        NSPhotoLibraryUsageDescription: >-
+          To attach photographs you have already taken to an entry.
+
+        # The phone stays portrait, which is how it is held in front of a shelf.
+        # The iPad gets all four: the build warns unless an app supports every
+        # orientation or declares it needs the whole screen, and a catalogue is a
+        # list, which reads fine sideways.
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+
+  RetroHiveTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: RetroHive
+    settings:
+      base:
+        # Unlike the app, this one is synthesised: a test bundle's plist holds
+        # nothing worth writing by hand, and Xcode refuses to build a bundle
+        # that has neither an Info.plist nor permission to make one.
+        GENERATE_INFOPLIST_FILE: true
+        # The tests say `@testable import RetroHive`, and the module they want
+        # is inside an app bundle rather than a framework - so the bundle is
+        # loaded into the app and linked against its binary. xcodegen does not
+        # infer this from the dependency above; it has to be said.
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/RetroHive.app/RetroHive
+        BUNDLE_LOADER: $(TEST_HOST)
+        # Same stance as the app: the test bundle is installed beside it, and
+        # signing one but not the other is asking for the two to disagree.
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"

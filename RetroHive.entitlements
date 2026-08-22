@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+    Entitlements, for one reason: the Keychain.
+
+    The iOS keychain decides what an app may read by looking at its entitlements,
+    and an app built with signing switched off has none at all - so every
+    SecItemAdd came back -34018, errSecMissingEntitlement, and the sign-in screen
+    said it could not save the token. On the simulator the entitlements are
+    simulated rather than real, but they still have to exist.
+
+    AppIdentifierPrefix is the team prefix, and there is no team here: signing is
+    ad-hoc, so it expands to nothing and the group is the bundle identifier on its
+    own. That is fine for the simulator. Building for a device with a real team
+    fills it in without this file changing.
+-->
+<plist version="1.0">
+<dict>
+    <key>keychain-access-groups</key>
+    <array>
+        <string>$(AppIdentifierPrefix)se.retrohive.app</string>
+    </array>
+</dict>
+</plist>
