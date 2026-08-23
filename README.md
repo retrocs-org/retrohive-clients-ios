@@ -46,3 +46,10 @@ make run       # boot a simulator
 
 MIT, not GPL like the server — the App Store's distribution terms are not compatible with the
 GPL. See `LICENSE`.
+
+## Support
+
+RetroHive is free software and stays that way. If it saves you an afternoon of
+spreadsheet work, it keeps the coffee going:
+
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/R7P325M7NE)
