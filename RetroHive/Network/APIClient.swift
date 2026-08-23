@@ -471,6 +471,35 @@ struct APIClient {
         _ = try await sendRaw(req)
     }
 
+    /// Every price recorded against an entry, newest first.
+    func observations(itemID: Int) async throws -> [PriceObservation] {
+        let req = try request("GET", "items/\(itemID)/observations")
+        let envelope: Envelope<[PriceObservation]> = try await send(req, as: Envelope<[PriceObservation]>.self)
+        return envelope.data
+    }
+
+    /// Record a price somebody has just seen.
+    ///
+    /// Only `amount` is required. The engine fills the rest sensibly - today for
+    /// the day, the instance's own currency, and the band the entry's
+    /// completeness implies - so a sheet that asks for four things when somebody
+    /// wants to type one number is a sheet nobody uses at a fair.
+    func addObservation(itemID: Int, amount: Double, currency: String? = nil,
+                        band: String? = nil, observedOn: String? = nil) async throws {
+        var body: [String: Any] = ["amount": amount]
+        if let currency, !currency.isEmpty { body["currency"] = currency }
+        if let band, !band.isEmpty { body["band"] = band }
+        if let observedOn, !observedOn.isEmpty { body["observed_on"] = observedOn }
+        let req = try request("POST", "items/\(itemID)/observations", body: body)
+        _ = try await sendRaw(req)
+    }
+
+    /// Remove one, whether it was typed or fetched.
+    func removeObservation(_ id: Int) async throws {
+        let req = try request("DELETE", "observations/\(id)")
+        _ = try await sendRaw(req)
+    }
+
     /// The sign-ins on this account, newest first.
     func tokens() async throws -> [AppToken] {
         let req = try request("GET", "tokens")

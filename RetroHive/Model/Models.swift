@@ -564,6 +564,48 @@ struct Valuation: Decodable, Hashable {
 }
 
 /// One observation of what a copy fetched, on a date.
+/// One price somebody saw, on a day, for a condition.
+///
+/// `amount` is decoded leniently because the engine is not consistent: creating
+/// one answers `"400.00"` and listing them answers `400`. Rather than make the
+/// server change under a client that already works, this takes either - which is
+/// what `LenientDouble` is for.
+///
+/// `source` is `manual` for one somebody typed and a provider's name for one
+/// fetched. Both can be removed, checked against the engine rather than assumed:
+/// there is no rule that a fetched price is permanent.
+struct PriceObservation: Decodable, Identifiable, Hashable {
+    let id: Int
+    let amount: Double
+    let currency: String?
+    let band: String?
+    let observedOn: String?
+    let source: String?
+
+    /// Typed by a person, as against fetched from a price source.
+    var isManual: Bool { (source ?? "manual") == "manual" }
+
+    enum CodingKeys: String, CodingKey {
+        case id, amount, currency, band, source
+        case observedOn = "observed_on"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        currency = try c.decodeIfPresent(String.self, forKey: .currency)
+        band = try c.decodeIfPresent(String.self, forKey: .band)
+        source = try c.decodeIfPresent(String.self, forKey: .source)
+        observedOn = try c.decodeIfPresent(String.self, forKey: .observedOn)
+        // A number or a string, because the engine sends both.
+        if let d = try? c.decode(Double.self, forKey: .amount) {
+            amount = d
+        } else {
+            amount = Double(try c.decode(String.self, forKey: .amount)) ?? 0
+        }
+    }
+}
+
 struct PricePoint: Decodable, Hashable, Identifiable {
     let amount: Double
     let observedOn: String

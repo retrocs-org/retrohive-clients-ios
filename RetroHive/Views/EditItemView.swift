@@ -489,21 +489,36 @@ struct DayField: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Toggle(label, isOn: Binding(
-                get: { known },
-                set: { on in
-                    // Turning it on writes today, so the row below has something
-                    // to show and the entry has something to save. Turning it
-                    // off clears it, which is what the engine reads as "forget
-                    // the day".
-                    day = on ? DayField.formatter.string(from: Date()) : ""
-                }
-            ))
+        // The calendar, always. There was a switch above it and the picker only
+        // appeared once it was on - two taps to record a date, on the screen
+        // where somebody is already typing a price.
+        //
+        // A date is still clearable: "Not recorded" says so plainly and puts the
+        // day back to nothing, which is what the engine reads as "forget it".
+        // That is the rarer action of the two, so it is the one behind a tap.
+        HStack {
+            Text(label)
+            Spacer()
             if known {
                 DatePicker(label, selection: chosen, displayedComponents: .date)
                     .labelsHidden()
                     .datePickerStyle(.compact)
+                Button {
+                    day = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(palette.faint)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Clear \(label)")
+            } else {
+                Button("Not recorded") {
+                    // Today, so the picker opens somewhere sensible rather than
+                    // in 2001.
+                    day = DayField.formatter.string(from: Date())
+                }
+                .font(.footnote)
+                .foregroundStyle(palette.dim)
             }
         }
     }

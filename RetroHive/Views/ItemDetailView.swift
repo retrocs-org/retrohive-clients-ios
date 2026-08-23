@@ -59,6 +59,9 @@ struct ItemDetailView: View {
     /// that is already in hand.
     private var shown: Item { full ?? item }
 
+    /// The sheet for recording a price somebody has just seen.
+    @State private var addingPrice = false
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -209,6 +212,17 @@ struct ItemDetailView: View {
                                                                  paid: paid, sold: sold))
                                 .padding(.top, 2)
                         }
+
+                        // Recording one, which is the thing a phone is for.
+                        //
+                        // Both apps have drawn this chart for months and neither
+                        // could add a point to it. A price seen at a fair is
+                        // worthless an hour later when it has been forgotten -
+                        // and the engine has taken manual observations since the
+                        // day the chart was built.
+                        Button("Add a price…") { addingPrice = true }
+                            .font(.footnote)
+                            .padding(.top, 6)
                     }
                 }
 
@@ -314,6 +328,22 @@ struct ItemDetailView: View {
                     }
                 }
             }
+        }
+        .sheet(isPresented: $addingPrice) {
+            NavigationStack {
+                AddPriceSheet(itemID: item.id,
+                              defaultCurrency: shown.valuation?.shown?.currency
+                                            ?? shown.valuation?.currency,
+                              client: session.client) {
+                    // Re-read the chart so the new point is on it straight away,
+                    // which is the whole reason for typing one in.
+                    Task {
+                        history = (try? await session.client?.priceHistory(itemID: item.id).bands) ?? history
+                        full = (try? await session.client?.item(id: item.id)) ?? full
+                    }
+                }
+            }
+            .themedSheet()
         }
         .sheet(isPresented: $showingFitted) {
             NavigationStack {

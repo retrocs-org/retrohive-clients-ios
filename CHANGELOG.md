@@ -16,6 +16,7 @@
 - Metadata lookups with a review step
 - Valuation lookups
 - A price chart against what was paid
+- Record a price you have just seen
 - Purchase and sale, each with a date picker and its own currency
 - Instance libraries
 - Instance users
