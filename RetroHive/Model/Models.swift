@@ -76,12 +76,57 @@ struct Library: Decodable, Identifiable, Hashable {
     let photoApproval: Bool?
     let isPersonal: Bool?
 
+    /// The access levels this library will actually hand out.
+    ///
+    /// Read from the engine rather than listed here, because it varies: a
+    /// personal library offers `["viewer"]` and nothing else, and inviting
+    /// somebody as a contributor to one is refused with "That is not a level
+    /// this library hands out". A picker with a fixed list would offer choices
+    /// that fail on save.
+    let invitableLevels: [String]?
+
     /// Whether this account may change the library's own settings.
     ///
     /// Owner, because that is what `api_libraries_update()` requires - not a
     /// second opinion about what a curator may do. A screen that offered the
     /// form to a curator would be offering a refusal.
     var mayEditSettings: Bool { access == "owner" }
+}
+
+/// Somebody on a library, and what they may do with it.
+///
+/// `status` is `pending` until they answer: the engine refuses to change the
+/// access of somebody who has not accepted - "That person has not accepted yet,
+/// so there is nothing to change" - so a screen has to show the difference
+/// rather than offer a control that will be refused.
+struct LibraryMember: Decodable, Identifiable, Hashable {
+    let userId: Int
+    let username: String
+    let displayName: String?
+    let access: String
+    let status: String?
+    let grantedAt: String?
+
+    var id: Int { userId }
+    var name: String { displayName?.isEmpty == false ? displayName! : username }
+    var hasAccepted: Bool { (status ?? "accepted") == "accepted" }
+    var isOwner: Bool { access == "owner" }
+
+    // No CodingKeys: the client decodes with `.convertFromSnakeCase`, so
+    // `user_id` reaches `userId` on its own. Spelling them out here would be a
+    // second copy of that rule, and a wrong one fails silently rather than
+    // refusing to compile.
+}
+
+/// An account that could be invited: id, name, nothing else.
+struct DirectoryPerson: Decodable, Identifiable, Hashable {
+    let id: Int
+    let username: String
+    let displayName: String?
+
+    var name: String { displayName?.isEmpty == false ? displayName! : username }
+
+    // Snake case is converted by the decoder, as above.
 }
 
 /// A library as an administrator sees it, across the whole instance.

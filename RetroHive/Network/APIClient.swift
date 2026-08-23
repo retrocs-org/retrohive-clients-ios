@@ -500,6 +500,51 @@ struct APIClient {
         _ = try await sendRaw(req)
     }
 
+    /// Who is on a library, owner first.
+    func libraryMembers(libraryID: Int) async throws -> [LibraryMember] {
+        let req = try request("GET", "libraries/\(libraryID)/members")
+        let envelope: Envelope<[LibraryMember]> = try await send(req, as: Envelope<[LibraryMember]>.self)
+        return envelope.data
+    }
+
+    /// Everybody who could be invited.
+    ///
+    /// The whole directory, not a search: an instance has a handful of accounts,
+    /// and a picker that has to be typed into before it shows anybody is worse
+    /// than a list on a phone.
+    func directory() async throws -> [DirectoryPerson] {
+        let req = try request("GET", "directory")
+        let envelope: Envelope<[DirectoryPerson]> = try await send(req, as: Envelope<[DirectoryPerson]>.self)
+        return envelope.data
+    }
+
+    /// Invite somebody, at a level this library hands out.
+    ///
+    /// They arrive as `pending` and it is theirs to accept - which is why this
+    /// is an invitation rather than a grant.
+    func inviteToLibrary(libraryID: Int, userID: Int, access: String) async throws {
+        let req = try request("POST", "libraries/\(libraryID)/members",
+                              body: ["user_id": userID, "access": access])
+        _ = try await sendRaw(req)
+    }
+
+    /// Change what somebody may do, once they have accepted.
+    ///
+    /// The engine refuses this for an invitation nobody has answered - "that
+    /// person has not accepted yet, so there is nothing to change" - so a screen
+    /// should not offer it before then.
+    func setLibraryAccess(libraryID: Int, userID: Int, access: String) async throws {
+        let req = try request("PATCH", "libraries/\(libraryID)/members/\(userID)",
+                              body: ["access": access])
+        _ = try await sendRaw(req)
+    }
+
+    /// Take somebody off, or withdraw an invitation they have not answered.
+    func removeFromLibrary(libraryID: Int, userID: Int) async throws {
+        let req = try request("DELETE", "libraries/\(libraryID)/members/\(userID)")
+        _ = try await sendRaw(req)
+    }
+
     /// The sign-ins on this account, newest first.
     func tokens() async throws -> [AppToken] {
         let req = try request("GET", "tokens")

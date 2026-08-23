@@ -23,6 +23,7 @@
 - Instance statistics
 - Instance logs
 - Library settings, for libraries you own
+- Invite people to a library, change what they may do, and remove them
 - Profile and notification preferences
 - API tokens
 - Accept or decline a library invitation

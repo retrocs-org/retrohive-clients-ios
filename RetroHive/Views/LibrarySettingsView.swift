@@ -29,6 +29,73 @@ struct LibrarySettingsView: View {
     @State private var saving = false
     @State private var problem: String?
 
+    @State private var members: [LibraryMember] = []
+    @State private var loadingMembers = false
+    @State private var inviting = false
+    @State private var working = false
+
+    /// The levels this library will hand out, from the engine rather than a list
+    /// written here: a personal library offers only `viewer`, and offering more
+    /// would mean offering a refusal.
+    private var invitableLevels: [String] { library.invitableLevels ?? [] }
+
+    /// The engine's slugs as somebody reads them.
+    private func loadMembers() async {
+        guard library.isPersonal != true, let client = session.client else { return }
+        loadingMembers = true
+        members = (try? await client.libraryMembers(libraryID: library.id)) ?? []
+        loadingMembers = false
+    }
+
+    /// Change what somebody may do, then re-read.
+    ///
+    /// Re-read rather than edited in place: the engine decides whether the
+    /// change was allowed at all, and a list edited here would show a level the
+    /// server may have refused.
+    private func changeAccess(_ member: LibraryMember, to level: String) {
+        guard let client = session.client else { return }
+        working = true
+        Task {
+            do {
+                try await client.setLibraryAccess(libraryID: library.id,
+                                                  userID: member.userId, access: level)
+                await loadMembers()
+            } catch let error as APIClient.Failure {
+                problem = error.errorDescription ?? "That did not work."
+            } catch {
+                problem = "That did not work."
+            }
+            working = false
+        }
+    }
+
+    private func removeMember(_ member: LibraryMember) {
+        guard let client = session.client else { return }
+        working = true
+        Task {
+            do {
+                try await client.removeFromLibrary(libraryID: library.id, userID: member.userId)
+                await loadMembers()
+            } catch let error as APIClient.Failure {
+                problem = error.errorDescription ?? "That did not work."
+            } catch {
+                problem = "That did not work."
+            }
+            working = false
+        }
+    }
+
+    private func accessLabel(_ slug: String) -> String {
+        switch slug {
+        case "viewer":      return "Viewer"
+        case "contributor": return "Contributor"
+        case "editor":      return "Editor"
+        case "curator":     return "Curator"
+        case "owner":       return "Owner"
+        default:            return slug.capitalized
+        }
+    }
+
     var body: some View {
         Form {
             Section("Name") {
@@ -54,12 +121,87 @@ struct LibrarySettingsView: View {
                      : "A shared library can have members. Approval holds new photographs until somebody looks at them.")
             }
 
+            // Who is on it.
+            //
+            // Only for a library that can have members: a personal one cannot be
+            // shared, so a members list on it would be a heading over the owner
+            // and nothing else, with an invite button the engine would refuse.
+            if library.isPersonal != true {
+                Section {
+                    if loadingMembers {
+                        HStack { ProgressView().controlSize(.small); Text("Loading…") }
+                    }
+                    ForEach(members) { member in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(member.name).foregroundStyle(palette.text)
+                                Text(member.isOwner ? "Owner"
+                                     : member.hasAccepted ? accessLabel(member.access)
+                                     : "Invited as \(accessLabel(member.access)) — not answered yet")
+                                    .font(.footnote)
+                                    .foregroundStyle(palette.dim)
+                            }
+                            Spacer()
+                            // The owner is not removable and their access is not
+                            // changeable: the engine refuses both, and a control
+                            // that is refused is worse than none.
+                            if !member.isOwner {
+                                Menu {
+                                    // Only once they have accepted. Before that
+                                    // the engine answers "that person has not
+                                    // accepted yet, so there is nothing to
+                                    // change".
+                                    if member.hasAccepted {
+                                        ForEach(invitableLevels, id: \.self) { level in
+                                            Button(accessLabel(level)) {
+                                                changeAccess(member, to: level)
+                                            }
+                                        }
+                                    }
+                                    Button(member.hasAccepted ? "Remove" : "Withdraw invitation",
+                                           role: .destructive) {
+                                        removeMember(member)
+                                    }
+                                } label: {
+                                    Image(systemName: "ellipsis.circle")
+                                        .foregroundStyle(palette.dim)
+                                }
+                                .disabled(working)
+                            }
+                        }
+                    }
+
+                    if !invitableLevels.isEmpty {
+                        Button("Invite somebody…") { inviting = true }
+                    }
+                } header: {
+                    Text("Members")
+                } footer: {
+                    if invitableLevels.isEmpty {
+                        Text("This library hands out no levels, so nobody can be invited to it.")
+                    }
+                }
+            }
+
             if let problem {
                 Section { Text(problem).font(.footnote).foregroundStyle(palette.bad) }
             }
         }
         .scrollContentBackground(.hidden)
         .background(palette.base)
+        .task { await loadMembers() }
+        .sheet(isPresented: $inviting) {
+            NavigationStack {
+                InviteToLibrarySheet(libraryID: library.id,
+                                     levels: invitableLevels,
+                                     already: Set(members.map(\.userId)),
+                                     client: session.client,
+                                     accessLabel: accessLabel) {
+                    Task { await loadMembers() }
+                }
+            }
+            .themedSheet()
+        }
         .navigationTitle("Library settings")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
