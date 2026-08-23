@@ -153,6 +153,11 @@ struct LibraryAccessView: View {
     @State private var access: LibraryAccess?
     @State private var loading = true
     @State private var problem: String?
+    /// The one being declined, which is the answer that needs asking twice.
+    @State private var declining: LibraryMembership?
+    /// Both buttons off while one is in flight, so a double tap cannot send
+    /// accept and decline for the same invitation.
+    @State private var answering = false
 
     var body: some View {
         List {
@@ -192,12 +197,29 @@ struct LibraryAccessView: View {
                         .foregroundStyle(palette.dim)
                     }
                     .padding(.vertical, 2)
+
+                    // Answered here, on the row that is asking.
+                    //
+                    // Accepting is one tap with no confirmation: it grants
+                    // somebody read access to a shelf they were invited to, and
+                    // a dialog asking "are you sure you want to accept?" is a
+                    // question nobody has ever wanted. Declining gets one,
+                    // because there is no undo - a declined invitation has to be
+                    // sent again by the person who sent it.
+                    if showing == .invitations {
+                        HStack(spacing: 12) {
+                            Button("Accept") { answer(library, accept: true) }
+                                .buttonStyle(.borderless)
+                            Button("Decline", role: .destructive) { declining = library }
+                                .buttonStyle(.borderless)
+                        }
+                        .font(.footnote)
+                        .disabled(answering)
+                    }
                 }
             } footer: {
-                if showing != .mine && !rows.isEmpty {
-                    Text(showing == .invitations
-                         ? "Answering an invitation is done on the web client."
-                         : "Joining a library is done on the web client.")
+                if showing == .joinable && !rows.isEmpty {
+                    Text("Joining a library is done on the web client.")
                         .foregroundStyle(palette.faint)
                 }
             }
@@ -215,6 +237,42 @@ struct LibraryAccessView: View {
         .navigationTitle("Library access")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
+        .confirmationDialog("Decline this invitation?",
+                            isPresented: Binding(get: { declining != nil },
+                                                 set: { if !$0 { declining = nil } }),
+                            titleVisibility: .visible) {
+            Button("Decline", role: .destructive) {
+                if let library = declining { answer(library, accept: false) }
+                declining = nil
+            }
+            Button("Cancel", role: .cancel) { declining = nil }
+        } message: {
+            Text("It cannot be undone from here — whoever invited you would have to send it again.")
+        }
+    }
+
+    /// Answer, then re-read rather than moving the row by hand.
+    ///
+    /// Accepting moves a library out of `invites` and into `mine`, and declining
+    /// removes it - both are the server's business, and a client that edits its
+    /// own copy of the lists would be guessing at what happened.
+    private func answer(_ library: LibraryMembership, accept: Bool) {
+        guard let client = session.client else { return }
+        answering = true
+        Task {
+            do {
+                try await client.answerInvitation(libraryID: library.id, accept: accept)
+                // The libraries in the bar change with this: a library just
+                // accepted is one somebody can switch to.
+                await session.loadLibraries(force: true)
+                await load()
+            } catch let error as APIClient.Failure {
+                problem = error.errorDescription ?? "That did not work."
+            } catch {
+                problem = "That did not work."
+            }
+            answering = false
+        }
     }
 
     private var rows: [LibraryMembership] {

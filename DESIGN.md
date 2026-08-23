@@ -3,7 +3,15 @@
 A companion app for a RetroHive instance. Not a second catalogue: the same one, in a pocket,
 where the collection actually is.
 
-This document is a proposal. Nothing here is built yet.
+**This document is the original proposal, kept for its reasoning rather than as a description of
+the app.** Most of what it describes is built. The offline half is not: there is no local store,
+no sync engine and no write queue, and `README.md` has the current picture. Anything below about
+GRDB, an App Group container, queued writes or "every screen reads Local" describes a design that
+was removed rather than one that exists.
+
+It is kept because the *questions* it works through - what happens to an edit made twice, which
+side wins, what a stale read costs - are the ones anybody bringing offline back would have to
+answer again.
 
 ---
 

@@ -8,6 +8,9 @@
 - Several instances, switched from the account menu
 - Library switching
 - Add, edit and delete entries
+- Tags on an entry, read and edited
+- Make a category without leaving the phone
+- Make a location without leaving the phone
 - Barcode scanning
 - Photographs from the camera or the library
 - Metadata lookups with a review step
@@ -21,5 +24,6 @@
 - Library settings, for libraries you own
 - Profile and notification preferences
 - API tokens
+- Accept or decline a library invitation
 - Appearance settings
 - Sign in with a password or an instance token

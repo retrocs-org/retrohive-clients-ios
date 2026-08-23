@@ -589,6 +589,10 @@ struct ItemDetailView: View {
             row("Year", shown.releaseYear.map(String.init))
             row("Condition", shown.conditionLabel)
             row("Where", shown.location?.path ?? shown.location?.name)
+            // Joined rather than drawn as chips: it would be the only row of
+            // pills on the screen, and the labels read perfectly well as a list.
+            // `row` skips a nil, so an entry with no tags shows no row.
+            row("Tags", (shown.tags?.isEmpty ?? true) ? nil : shown.tags?.joined(separator: ", "))
         }
     }
 

@@ -203,6 +203,12 @@ struct Item: Decodable, Identifiable, Hashable {
     let domain: String?
     let conditionLabel: String?
     let notes: String?
+    /// Free labels on this copy: "big box", "needs a case".
+    ///
+    /// Names, not ids - the engine sends and accepts the words, and a tag that
+    /// does not exist yet is made by using it. That is what separates a tag from
+    /// a category: nobody has to agree on it first.
+    let tags: [String]?
     let barcode: String?
     let description: String?
     let platform: Ref?

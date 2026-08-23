@@ -367,6 +367,23 @@ struct APIClient {
         return envelope.data
     }
 
+    /// A new place to put things: a room, a shelf, a box.
+    ///
+    /// `parentID` is optional and means it, unlike a category: the engine allows
+    /// a top-level location, because a room is a thing in its own right, while a
+    /// top-level *category* would be a machine and belongs to /platforms. So this
+    /// can make "Loft" with nothing above it, or "Blue crate" inside it.
+    ///
+    /// `libraryID` is required by the engine - a place belongs to one library's
+    /// arrangement, and it refuses when the account cannot add to that library.
+    func createLocation(name: String, libraryID: Int, parentID: Int?) async throws -> Location {
+        var body: [String: Any] = ["name": name, "library_id": libraryID]
+        if let parentID { body["parent_id"] = parentID }
+        let req = try request("POST", "locations", body: body)
+        let envelope: Envelope<Location> = try await send(req, as: Envelope<Location>.self)
+        return envelope.data
+    }
+
     /// The machines and formats this section has, in one library.
     ///
     /// `nonEmpty` for a filter bar, off for a form.
@@ -417,6 +434,43 @@ struct APIClient {
         return envelope.data.filter { !parents.contains($0.id) }
     }
 
+    /// Every category for a section, headings included.
+    ///
+    /// `categories(domain:libraryID:)` above drops the headings, which is right
+    /// for a picker somebody files an entry into. Making a new category needs
+    /// the opposite: a heading is the only thing that can be a parent, because
+    /// the engine refuses a top-level one - "a top-level branch is a machine,
+    /// create it through /platforms".
+    func categoryBranches(domain: Domain, libraryID: Int?) async throws -> [Category] {
+        var query = [URLQueryItem(name: "domain", value: domain.rawValue)]
+        if let libraryID { query.append(URLQueryItem(name: "library_id", value: String(libraryID))) }
+        let req = try request("GET", "categories", query: query)
+        let envelope: Envelope<[Category]> = try await send(req, as: Envelope<[Category]>.self)
+        let parents = Set(envelope.data.compactMap(\.parentId))
+        return envelope.data.filter { parents.contains($0.id) }
+    }
+
+    /// A new category, under a heading that already exists.
+    ///
+    /// Returns the made category, so the screen that asked can select it without
+    /// refetching the tree.
+    func createCategory(name: String, parentID: Int) async throws -> Category {
+        let req = try request("POST", "categories",
+                              body: ["name": name, "parent_id": parentID])
+        let envelope: Envelope<Category> = try await send(req, as: Envelope<Category>.self)
+        return envelope.data
+    }
+
+    /// Accept or decline an invitation to a library.
+    ///
+    /// `accept` or `decline` - the engine takes nothing else and says "not a real
+    /// answer" to anything it does not recognise, so the argument is a Bool here
+    /// rather than a string somebody can misspell.
+    func answerInvitation(libraryID: Int, accept: Bool) async throws {
+        let req = try request("POST", "libraries/\(libraryID)/invite/" + (accept ? "accept" : "decline"))
+        _ = try await sendRaw(req)
+    }
+
     /// The sign-ins on this account, newest first.
     func tokens() async throws -> [AppToken] {
         let req = try request("GET", "tokens")
@@ -434,8 +488,13 @@ struct APIClient {
     ///
     /// Four lists come back - joined, invited, offered ownership, and open to
     /// join. A phone reads the first two: what somebody has, and what is waiting
-    /// on them. Accepting an invitation is a decision with consequences for other
-    /// people, which is a desk job.
+    /// on them.
+    ///
+    /// Answering used to be called "a desk job" here, and the screen said so -
+    /// but the decision is one tap, the invitation is already on the screen, and
+    /// the alternative was telling somebody to go and find a computer to press
+    /// yes on something they were already looking at. Declining is the one with
+    /// consequences worth a confirmation, and it gets one.
     func libraryAccess() async throws -> LibraryAccess {
         let req = try request("GET", "profile/libraries")
         let (data, code) = try await sendRaw(req)

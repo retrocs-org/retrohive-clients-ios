@@ -148,7 +148,11 @@ struct ProfileView: View {
             } header: {
                 Text("This instance")
             } footer: {
-                Text("Your name, photograph and email are changed on the web client.")
+                // Was "your name, photograph and email are changed on the web
+                // client" - on a screen that changes all three, and the password
+                // besides. It sent people away from the thing they were already
+                // holding.
+                Text("Your account on this instance. Sign out from App access.")
                     .foregroundStyle(palette.faint)
             }
             .listRowBackground(palette.surface)

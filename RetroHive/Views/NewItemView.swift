@@ -40,6 +40,10 @@ struct NewItemView: View {
 
     @State private var platforms: [Platform] = []
     @State private var categories: [Category] = []
+    /// The headings a new category can hang under. Fetched with the tree, since
+    /// it is the same request with the opposite filter.
+    @State private var categoryBranches: [Category] = []
+    @State private var makingCategory = false
     @State private var locations: [Location] = []
     @State private var loading = true
     @State private var saving = false
@@ -106,7 +110,7 @@ struct NewItemView: View {
                 if platform != nil && branches.isEmpty && !loading {
                     // A machine with no branches is a real state - somebody has
                     // added the platform and not yet given it a tree.
-                    Text("That platform has no categories yet. They are made on the web client.")
+                    Text("That platform has no categories yet.")
                         .font(.footnote)
                         .foregroundStyle(palette.faint)
                 } else if platform != nil {
@@ -116,6 +120,21 @@ struct NewItemView: View {
                             Text(branch.label).tag(Category?.some(branch))
                         }
                     }
+                }
+
+                // A way out of the dead end.
+                //
+                // This screen used to say the categories "are made on the web
+                // client", which is where somebody standing at a fair with a box
+                // in their hand cannot go. They filed it under the nearest wrong
+                // thing and meant to fix it later.
+                //
+                // Offered whenever a platform is chosen, not only when the tree
+                // is empty: the category that is missing is usually missing from
+                // a tree with plenty of others in it.
+                if platform != nil && !loading {
+                    Button("New category…") { makingCategory = true }
+                        .font(.footnote)
                 }
             }
 
@@ -173,6 +192,21 @@ struct NewItemView: View {
             }
             .themedSheet()
         }
+        .sheet(isPresented: $makingCategory) {
+            NavigationStack {
+                NewCategorySheet(branches: categoryBranches.filter { $0.platformId == platform?.id },
+                                 client: session.client) { made in
+                    // Straight into the picker, selected. Somebody who has just
+                    // said what the category is called should not then have to
+                    // find it in a list.
+                    // The new one is a leaf under an existing heading, so the
+                    // headings list is unchanged and only the pickable set grows.
+                    categories.append(made)
+                    category = made
+                }
+            }
+            .themedSheet()
+        }
         // A different machine means different branches, so a category chosen
         // under the old one has to go. Left in place it would be filed against a
         // platform it does not belong to - which the engine refuses, at save
@@ -187,6 +221,8 @@ struct NewItemView: View {
             guard let client = session.client else { return }
             platforms  = (try? await client.platforms(domain: domain, libraryID: session.libraryID)) ?? []
             categories = (try? await client.categories(domain: domain, libraryID: session.libraryID)) ?? []
+            categoryBranches = (try? await client.categoryBranches(domain: domain,
+                                                                   libraryID: session.libraryID)) ?? []
             locations  = (try? await client.locations(libraryID: session.libraryID)) ?? []
             // One machine means no choice to make. Chosen for somebody rather
             // than asked, which is most instances: a shelf of Amiga software has

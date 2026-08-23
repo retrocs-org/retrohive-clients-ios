@@ -43,6 +43,9 @@ struct EditItemView: View {
     @State private var status: Status = .owned
     @State private var locationID: Int?
     @State private var notes = ""
+    /// Tags as one comma-separated line - the engine takes names and makes any
+    /// that are new, so a picker would add a step the server does not.
+    @State private var tags = ""
     @State private var barcode = ""
     /// What was paid, and in what money.
     ///
@@ -71,6 +74,7 @@ struct EditItemView: View {
     @State private var currencies: [(code: String, label: String)] = []
     @State private var scanning = false
     @State private var locations: [Location] = []
+    @State private var makingLocation = false
     @State private var saving = false
     @State private var problem: String?
     @State private var confirmingDelete = false
@@ -89,6 +93,13 @@ struct EditItemView: View {
         }
         let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed != (item.notes ?? "") { out["notes"] = trimmed }
+
+        // Compared as parsed lists, not as two strings, so "a, b" and "a,b" are
+        // the same edit and neither is a reason to write.
+        let wantedTags = tags.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        if wantedTags != (item.tags ?? []) { out["tags"] = wantedTags }
         // Cleared as an empty string rather than omitted, for the same reason
         // the location is sent as null: omitting means "leave it alone", which
         // is not what somebody who emptied the box meant.
@@ -169,10 +180,20 @@ struct EditItemView: View {
                 if locations.isEmpty {
                     // Said rather than left as an empty picker: locations are
                     // per library and a shelf with none is ordinary, not broken.
-                    Text("No locations in this library yet. They are made on the web client.")
+                    Text("No locations in this library yet.")
                         .font(.footnote)
                         .foregroundStyle(palette.dim)
                 }
+
+                // Making one from here.
+                //
+                // This used to say places "are made on the web client" - and a
+                // shelf is the one thing somebody is most likely to be standing
+                // in front of when they notice it is missing. Unlike a category,
+                // the engine allows a top-level place, so this can make a room
+                // as easily as a box inside one.
+                Button("New location…") { makingLocation = true }
+                    .font(.footnote)
             }
 
             Section("Barcode") {
@@ -190,6 +211,15 @@ struct EditItemView: View {
                     }
                     .buttonStyle(.borderless)
                 }
+            }
+
+            Section {
+                TextField("big box, needs a case", text: $tags)
+                    .textInputAutocapitalization(.never)
+            } header: {
+                Text("Tags")
+            } footer: {
+                Text("Separated by commas. New ones are made as you use them.")
             }
 
             Section("Notes") {
@@ -311,6 +341,7 @@ struct EditItemView: View {
             status     = Status(rawValue: item.status ?? "owned") ?? .owned
             locationID = item.location?.id
             notes      = item.notes ?? ""
+            tags       = (item.tags ?? []).joined(separator: ", ")
             barcode    = item.barcode ?? ""
             acquiredPrice = item.acquiredPrice.map { String(format: "%.2f", $0) } ?? ""
             acquiredCurrency = item.currency ?? "SEK"
@@ -336,6 +367,19 @@ struct EditItemView: View {
             NavigationStack {
                 ScannerSheet(title: "Scan a barcode") { code in
                     barcode = code
+                }
+            }
+            .themedSheet()
+        }
+        .sheet(isPresented: $makingLocation) {
+            NavigationStack {
+                NewLocationSheet(places: locations,
+                                 libraryID: session.libraryID,
+                                 client: session.client) { made in
+                    // Into the picker and selected: somebody who has just named
+                    // the shelf they are standing at meant to put this there.
+                    locations.append(made)
+                    locationID = made.id
                 }
             }
             .themedSheet()
