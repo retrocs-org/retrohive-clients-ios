@@ -152,7 +152,7 @@ final class DecodingTests: XCTestCase {
             ("retrohive.example",              "https://retrohive.example/api/v1"),
             ("https://retrohive.example",      "https://retrohive.example/api/v1"),
             ("https://retrohive.example/",     "https://retrohive.example/api/v1"),
-            ("http://192.168.1.10:8080",      "http://192.168.1.10:8080/api/v1"),
+            ("http://192.168.1.10:8080",      nil),
             // Somebody who pasted the API address rather than the instance one.
             ("https://retrohive.example/api/v1", "https://retrohive.example/api/v1"),
             ("  retrohive.example  ",          "https://retrohive.example/api/v1"),

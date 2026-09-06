@@ -55,7 +55,10 @@ struct APIClient {
     static func apiRoot(from typed: String) -> URL? {
         var s = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
-        if !s.lowercased().hasPrefix("http://") && !s.lowercased().hasPrefix("https://") {
+        if s.lowercased().hasPrefix("http://") {
+            return nil
+        }
+        if !s.lowercased().hasPrefix("https://") {
             s = "https://" + s
         }
         while s.hasSuffix("/") { s.removeLast() }
