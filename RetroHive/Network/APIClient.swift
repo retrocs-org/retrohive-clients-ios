@@ -55,6 +55,17 @@ struct APIClient {
     static func apiRoot(from typed: String) -> URL? {
         var s = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
+        // `http://` typed on purpose is refused here rather than at connect time.
+        //
+        // App Transport Security blocks it, and what somebody saw was a generic
+        // "the server did not answer" - which for a self-hoster on a home
+        // network is the least helpful sentence available: their instance *is*
+        // answering, and nothing about the message says iOS refused to ask.
+        //
+        // Refused rather than quietly upgraded to https, because an instance
+        // that only serves http would then fail at the next step with a
+        // certificate error and no better explanation. `httpRefused` says the
+        // one thing worth saying.
         if s.lowercased().hasPrefix("http://") {
             return nil
         }

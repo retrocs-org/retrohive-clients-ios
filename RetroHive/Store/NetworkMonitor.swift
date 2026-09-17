@@ -32,6 +32,4 @@ final class NetworkMonitor: ObservableObject {
     deinit {
         monitor.cancel()
     }
-
-    static var `.isOffline`: Status { .unavailable }
 }

@@ -630,7 +630,6 @@ struct InstanceLogsView: View {
     }
 }
 
-
 /// Requests an hour, oldest to newest, with any hour that carried an error in
 /// red.
 ///

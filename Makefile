@@ -102,7 +102,7 @@ BUILD_DEST := generic/platform=iOS Simulator
 FIND_SIM := xcrun simctl list devices available | \
             sed -n 's/^ *iPhone[^(]*(\([0-9A-Fa-f-]\{36\}\)).*/\1/p' | tail -1
 
-.PHONY: help project open build run test device install devices teams destinations clean
+.PHONY: help project open build run test device install devices teams destinations lint lint-fix clean
 
 ## The simulator and the phone are separate targets on purpose
 ##
@@ -130,6 +130,8 @@ help:
 	@echo "  Both"
 	@echo "    make project             regenerate the Xcode project"
 	@echo "    make open                and open it"
+	@echo "    make lint                what SwiftLint finds"
+	@echo "    make lint-fix            and what it can correct itself"
 	@echo "    make clean"
 	@echo
 
@@ -332,6 +334,40 @@ teams:
 	echo; \
 	echo "  * is what the build would use. Name another with TEAM=..."
 
+
+## What SwiftLint finds
+##
+## Needs `brew install swiftlint`, and says so rather than failing with
+## "swiftlint: command not found" - which reads like a broken Makefile rather
+## than a missing tool.
+##
+## Not part of `make build` or `make test` on purpose. A linter that can stop a
+## build is one people learn to route around, and the compiler and the tests
+## answer a different question: whether it works, rather than whether it reads
+## the way the rest of the file does.
+lint:
+	@command -v swiftlint >/dev/null 2>&1 || { \
+	    echo "SwiftLint is not installed:"        >&2; \
+	    echo "    brew install swiftlint"         >&2; \
+	    exit 1; \
+	}
+	@cd $(ROOT) && swiftlint lint --quiet --config .swiftlint.yml
+
+## What SwiftLint can correct on its own
+##
+## Separate from `lint`, and never run by anything else: this rewrites files.
+## A target that edits the tree should be one somebody typed on purpose.
+lint-fix:
+	@command -v swiftlint >/dev/null 2>&1 || { \
+	    echo "SwiftLint is not installed:"        >&2; \
+	    echo "    brew install swiftlint"         >&2; \
+	    exit 1; \
+	}
+	@cd $(ROOT) && swiftlint --fix --config .swiftlint.yml
+	@echo
+	@echo "Files were rewritten. Check what changed before committing:"
+	@echo "    git diff"
+	@echo
 
 ## What is installed to run on
 destinations:

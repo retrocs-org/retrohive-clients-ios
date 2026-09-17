@@ -455,7 +455,7 @@ struct LibraryMembership: Decodable, Identifiable {
     let itemCount: Int?
     let memberCount: Int?
     /// Who invited you, or offered you ownership. Only an invitation has one.
-    var invitedBy: String? = nil
+    var invitedBy: String?
 }
 
 /// The three lists a person's library access divides into, as the web client
@@ -976,7 +976,6 @@ enum RetroHive {
     }
 }
 
-
 /// An account, as an administrator sees it.
 ///
 /// Read-only here. Making accounts, changing roles and setting per-library
@@ -1077,7 +1076,6 @@ struct InstanceStatus: Decodable {
         }
     }
 }
-
 
 /// One line in the instance log.
 ///

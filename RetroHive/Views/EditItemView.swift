@@ -255,7 +255,8 @@ struct EditItemView: View {
             } header: {
                 Text("Acquired")
             } footer: {
-                Text("A purchase with a day on it is a point on the price chart. Without one there is nowhere to put it.")
+                Text("A purchase with a day on it is a point on the price chart. "
+                     + "Without one there is nowhere to put it.")
             }
 
             Section {

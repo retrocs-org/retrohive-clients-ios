@@ -49,7 +49,8 @@ struct NewCategorySheet: View {
                     // that looks broken.
                     Text("This machine has no headings to file under yet. Its tree is made on a desk, once.")
                 } else {
-                    Text("A category lives under a heading — \"Games\", \"Applications\". A new heading is a machine, and those are made elsewhere.")
+                    Text("A category lives under a heading — \"Games\", \"Applications\". "
+                         + "A new heading is a machine, and those are made elsewhere.")
                 }
             }
 

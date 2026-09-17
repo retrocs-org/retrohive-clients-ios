@@ -143,7 +143,16 @@ struct SignInView: View {
     private func submit() {
         guard canSubmit else { return }
         guard let root = APIClient.apiRoot(from: address) else {
-            problem = "That does not look like a web address."
+            // Two different refusals, because they need two different answers.
+            //
+            // "That does not look like a web address" is wrong for
+            // `http://retrohive.example`: the address is fine and the scheme is
+            // the problem. iOS will not make the request at all, so saying so
+            // here is the only chance to explain it - at connect time it arrives
+            // as an ordinary network failure and reads as a server that is down.
+            problem = address.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("http://")
+                ? "This app can only reach an instance over https. Ask whoever runs it for the https address."
+                : "That does not look like a web address."
             return
         }
         busy = true

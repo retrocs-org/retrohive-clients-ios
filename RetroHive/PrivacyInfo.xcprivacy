@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The privacy manifest, which Apple has required since May 2024 and without
+  which a submission is rejected.
+
+  It is short because the app is: RetroHive talks to one server, and that server
+  is the person's own. Nothing is collected, nothing is sent anywhere else, and
+  there are no third-party SDKs to account for - Package.swift has no
+  dependencies at all.
+
+  NSPrivacyTracking is false and NSPrivacyTrackingDomains is empty for the same
+  reason: there is nothing to track with and nowhere to send it.
+
+  NSPrivacyCollectedDataTypes is empty deliberately, not by oversight. A
+  catalogue lives on the instance somebody installed; this app is a window onto
+  it. What it holds locally is a token, in the Keychain, so the app can talk to
+  that instance again - which is not collection, because it never leaves the
+  device except back to the server it came from.
+
+  The one required-reason API is UserDefaults, used by Store/Session.swift for
+  which instance and library are in front, and by Store/Keychain.swift. CA92.1
+  is the reason code for "access only to app-scoped data" - the only kind this
+  app stores.
+-->
+<plist version="1.0">
+<dict>
+    <key>NSPrivacyTracking</key>
+    <false/>
+
+    <key>NSPrivacyTrackingDomains</key>
+    <array/>
+
+    <key>NSPrivacyCollectedDataTypes</key>
+    <array/>
+
+    <key>NSPrivacyAccessedAPITypes</key>
+    <array>
+        <dict>
+            <key>NSPrivacyAccessedAPIType</key>
+            <string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+            <key>NSPrivacyAccessedAPITypeReasons</key>
+            <array>
+                <string>CA92.1</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>

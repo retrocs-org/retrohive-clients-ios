@@ -1,0 +1,123 @@
+# SwiftLint, configured against what this code actually does.
+#
+# The first version of this file guessed. It measured line length - four lines
+# over 120 in eleven thousand - and then assumed the defaults would suit
+# everything else. They did not: the first run produced about 250 complaints,
+# almost all of them about code written that way deliberately, and five of them
+# errors that made `make lint` fail outright.
+#
+# So every rule below is turned off with a reason taken from that run, not from
+# a style guide. A linter that objects to two hundred things nobody intends to
+# change is one people stop reading, and then it catches nothing.
+#
+#   brew install swiftlint
+#   make lint          what it finds
+#   make lint-fix      what it can correct on its own
+
+included:
+  - App
+  - RetroHive
+  - Tests
+
+excluded:
+  - .build
+  - DerivedData
+  - RetroHive.xcodeproj
+
+disabled_rules:
+  # ~150 complaints, all of them aligned dictionaries:
+  #
+  #     base:       Color(hex: 0x282a36),
+  #     mantle:     Color(hex: 0x22232e),
+  #     surfaceAlt: Color(hex: 0x44475a),
+  #
+  # A palette in a column is readable at a glance; one with a single space after
+  # each colon is not. The rule wants the second.
+  - colon
+
+  # 8 complaints, same reason: the test tables in DecodingTests line their
+  # expectations up in a column, which is what makes a table of cases scannable.
+  - comma
+
+  # ~12 complaints. A trailing comma on a multi-line literal means adding the
+  # next line touches one line instead of two, which is the point of it.
+  - trailing_comma
+
+  # ~22 complaints, all `String.data(using: .utf8)`. A real modernisation and not
+  # worth rewriting working files for - it says nothing about whether the code is
+  # right.
+  - non_optional_string_data_conversion
+
+  # 8 complaints. `catch` on its own line after a long call reads better than
+  # trailing it onto a line already at the margin.
+  - statement_position
+
+  # A SwiftUI body is a tree of views and its nesting is the layout. Splitting
+  # one to satisfy a counter makes a worse screen, not a better one.
+  - function_body_length
+  - type_body_length
+  - file_length
+  - cyclomatic_complexity
+
+  # This codebase comments heavily and on purpose - why a thing is the way it is,
+  # rather than what the line does.
+  - todo
+  - orphaned_doc_comment
+
+opt_in_rules:
+  - empty_count
+  - first_where
+  - last_where
+  - contains_over_filter_count
+  - contains_over_first_not_nil
+  - toggle_bool
+  - unneeded_parentheses_in_closure_argument
+  - yoda_condition
+  # `redundant_nil_coalescing` was opted into by the first version of this file
+  # and fired seven times. Each is `?? nil` flattening a double optional, which
+  # is deliberate and not redundant in context.
+
+identifier_name:
+  # Underscores allowed, because these are the engine's own values:
+  #
+  #     case unknown, mint, near_mint, very_good, good, fair, poor
+  #     case box_front, box_back, box_spine, media, manual, extras
+  #
+  # They decode straight from the API. Camel-casing them means hand-written
+  # coding keys for every one - more code, and one more thing to get wrong.
+  # These were *errors* before this line, which is why `make lint` failed.
+  allowed_symbols: ["_"]
+
+  # One character is allowed. There are about forty - `p` for a point in
+  # Sparkline, `f` for a formatter, `d` for a decoder - each inside a handful of
+  # lines where a longer name would say nothing the type does not.
+  min_length:
+    warning: 1
+  max_length:
+    warning: 50
+
+type_name:
+  min_length:
+    warning: 3
+
+line_length:
+  # 120 warns, and four lines are over. None is wrong: a URL or a long string
+  # does not read better folded, which is what the distant error level is for.
+  warning: 120
+  error: 200
+  ignores_comments: false
+  ignores_urls: true
+
+function_parameter_count:
+  # 7, because Sparkline's drawing function takes six and they are all needed.
+  warning: 7
+
+nesting:
+  type_level:
+    warning: 2
+
+large_tuple:
+  warning: 3
+
+trailing_whitespace:
+  ignores_empty_lines: true

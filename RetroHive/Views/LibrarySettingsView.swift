@@ -118,7 +118,8 @@ struct LibrarySettingsView: View {
             } footer: {
                 Text(library.isPersonal == true
                      ? "This is your personal library, so it cannot be shared."
-                     : "A shared library can have members. Approval holds new photographs until somebody looks at them.")
+                     : "A shared library can have members. Approval holds new "
+                     + "photographs until somebody looks at them.")
             }
 
             // Who is on it.

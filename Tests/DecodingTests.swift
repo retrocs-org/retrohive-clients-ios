@@ -152,7 +152,15 @@ final class DecodingTests: XCTestCase {
             ("retrohive.example",              "https://retrohive.example/api/v1"),
             ("https://retrohive.example",      "https://retrohive.example/api/v1"),
             ("https://retrohive.example/",     "https://retrohive.example/api/v1"),
+            // Refused now, and deliberately.
+            //
+            // This asserted that a plain-http address was accepted, and it was -
+            // right up until the request, which App Transport Security blocks.
+            // What somebody got was "the server did not answer" about an
+            // instance that was answering perfectly well. Refusing here is the
+            // only place the real reason can be said.
             ("http://192.168.1.10:8080",      nil),
+            ("http://retrohive.example",      nil),
             // Somebody who pasted the API address rather than the instance one.
             ("https://retrohive.example/api/v1", "https://retrohive.example/api/v1"),
             ("  retrohive.example  ",          "https://retrohive.example/api/v1"),

@@ -22,14 +22,24 @@ targets:
     sources:
       - App
       - RetroHive
+      # Named explicitly and marked a resource, not left to the glob above.
+      #
+      # XcodeGen decides what a file is by its extension, and `.xcprivacy` is
+      # not one it knows - left to chance it can be added as a source rather
+      # than copied into the bundle, and a privacy manifest that is not *in* the
+      # app is one Apple cannot read. The submission is rejected and the reason
+      # given is that the manifest is missing, which is confusing when the file
+      # is plainly in the repository.
+      - path: RetroHive/PrivacyInfo.xcprivacy
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: se.retrohive.app
         # The client's own version, which is not the server's.
         #
-        # They are different pieces of software released on different days: the
-        # backend is 0.5, this is 0.4, the Android client is 0.1. A single number
-        # across all three would say a client had changed when only the server
+        # They are different pieces of software released on different days, and a
+        # single number across all three would say a client had changed when only
+        # the server
         # had, and the About screen shows both so a bug report can name each.
         MARKETING_VERSION: "1.0.0"
         # A literal, deliberately, and overridden by the Makefile.
@@ -84,6 +94,14 @@ targets:
       properties:
         CFBundleDisplayName: RetroHive
         UILaunchScreen: {}
+
+        # No export compliance question on every upload.
+        #
+        # App Store Connect asks it for each build otherwise, and the answer is
+        # always the same: this app uses HTTPS and nothing else. TLS through the
+        # operating system is exempt, so `false` is both true and the answer
+        # Apple wants - declaring it here means the prompt never appears.
+        ITSAppUsesNonExemptEncryption: false
 
         # Why the app wants these. Without them iOS terminates the process the
         # moment the camera or the library is touched; there is no error to catch.

@@ -29,3 +29,6 @@
 - Accept or decline a library invitation
 - Appearance settings
 - Sign in with a password or an instance token
+- A privacy manifest, and export compliance declared
+- `make lint`, with a SwiftLint configuration matched to this code
+- An https-only instance address, refused with a reason rather than a failed request

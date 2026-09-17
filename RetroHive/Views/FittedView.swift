@@ -55,7 +55,8 @@ struct FittedView: View {
                     // Two different situations, and the difference matters: a
                     // shelf with no cards on it is not the same as a machine
                     // nothing fits.
-                    Text("Nothing on this shelf fits this machine. A peripheral has to be catalogued before it can be installed.")
+                    Text("Nothing on this shelf fits this machine. A peripheral has to be "
+                         + "catalogued before it can be installed.")
                         .font(.footnote).foregroundStyle(palette.faint)
                 }
                 ForEach(candidates) { candidate in
