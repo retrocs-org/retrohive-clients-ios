@@ -15,9 +15,22 @@ struct ItemDetailView: View {
     var onSaved: (Item) -> Void = { _ in }
     /// Told when the entry is gone, so the list can drop the row.
     var onRemoved: () -> Void = { }
+    var onSetPartsSaved: () -> Void = { }
+    var allowsChanges = true
 
     @EnvironmentObject private var session: Session
     @State private var full: Item?
+    @State private var showingSetParts = false
+    @State private var showingLabel = false
+    @State private var showingLoan = false
+    @State private var showingActivity = false
+    @State private var supportsShelfActivity = false
+    @State private var currentLoan: ItemLoan?
+    @State private var supportsSetParts = false
+    @State private var loadProblem: String?
+    @State private var cachedAt: Date?
+    @State private var offlineWithoutDetails = false
+    private var readOnly: Bool { !allowsChanges || cachedAt != nil || offlineWithoutDetails || session.usingCachedLibraries }
     @State private var loading = false
     // The entry being edited, rather than a flag.
     //
@@ -65,6 +78,14 @@ struct ItemDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                if let cachedAt {
+                    Label("Saved \(cachedAt.formatted(date: .abbreviated, time: .shortened))",
+                          systemImage: "wifi.slash")
+                }
+                if let loadProblem {
+                    Text(loadProblem).foregroundStyle(palette.bad)
+                    Button("Retry loading details") { Task { await load() } }
+                }
                 cover
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -78,6 +99,28 @@ struct ItemDetailView: View {
                 }
 
                 details
+
+                HStack {
+                    if supportsSetParts {
+                        Button("Set completeness", systemImage: "checklist") { showingSetParts = true }
+                    }
+                    if session.root != nil {
+                        Button("QR label", systemImage: "qrcode") { showingLabel = true }
+                    }
+                }
+                .buttonStyle(.bordered)
+
+                if supportsShelfActivity {
+                    if let currentLoan {
+                        Label(currentLoan.overdue ? "Loan overdue" : "On loan", systemImage: "person.crop.circle")
+                            .font(.subheadline)
+                    }
+                    HStack {
+                        Button("Loans and returns", systemImage: "shippingbox") { showingLoan = true }
+                        Button("Activity history", systemImage: "clock.arrow.circlepath") { showingActivity = true }
+                    }
+                    .buttonStyle(.bordered)
+                }
 
                 // What is in this machine, and what this card is in.
                 //
@@ -220,7 +263,7 @@ struct ItemDetailView: View {
                         // worthless an hour later when it has been forgotten -
                         // and the engine has taken manual observations since the
                         // day the chart was built.
-                        Button("Add a price…") { addingPrice = true }
+                        Button("Add a price…") { addingPrice = true }.disabled(readOnly)
                             .font(.footnote)
                             .padding(.top, 6)
                     }
@@ -280,7 +323,7 @@ struct ItemDetailView: View {
             // worse than not offering one, and a client that works it out from a
             // role will disagree the moment membership does something it did not
             // model.
-            if shown.canEdit == true {
+            if shown.canEdit == true && !readOnly {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showingPhotos = true
@@ -328,6 +371,47 @@ struct ItemDetailView: View {
                     }
                 }
             }
+        }
+        .sheet(isPresented: $showingSetParts) {
+            NavigationStack {
+                if let client = session.client {
+                    SetPartsView(item: shown, client: client, canEdit: shown.canEdit == true && !readOnly,
+                                 onSave: onSetPartsSaved)
+                }
+            }
+            .themedSheet()
+        }
+        .sheet(isPresented: $showingLabel) {
+            NavigationStack {
+                if let root = session.root {
+                    CatalogueLabelView(artwork: .init(code: CatalogueLabel.item(item.id).code(for: root),
+                                                     title: shown.title,
+                                                     subtitle: shown.library?.name ?? "Item #\(item.id)"))
+                }
+            }
+            .themedSheet()
+        }
+        .sheet(isPresented: $showingLoan) {
+            NavigationStack {
+                if let client = session.client {
+                    ItemLoanView(item: shown, client: client, allowsChanges: shown.canEdit == true && !readOnly) {
+                        Task { await refreshLoan() }
+                    }
+                }
+            }
+            .themedSheet()
+        }
+        .sheet(isPresented: $showingActivity) {
+            NavigationStack {
+                if let client = session.client {
+                    ItemActivityView(item: shown, client: client, allowsChanges: shown.canEdit == true && !readOnly) { updated in
+                        full = updated
+                        onSaved(updated)
+                        onSetPartsSaved()
+                    }
+                }
+            }
+            .themedSheet()
         }
         .sheet(isPresented: $addingPrice) {
             NavigationStack {
@@ -417,6 +501,20 @@ struct ItemDetailView: View {
             .themedSheet()
         }
         .task { await load() }
+        .task(id: session.currentServerID) {
+            supportsShelfActivity = false
+            guard let client = session.client else { return }
+            let supports = (try? await client.supportsShelfActivity()) ?? false
+            guard !Task.isCancelled else { return }
+            supportsShelfActivity = supports
+            if supports { await refreshLoan() }
+        }
+        .task(id: session.currentServerID) {
+            supportsSetParts = false
+            guard let client = session.client else { return }
+            let supports = (try? await client.supportsSetCompleteness()) ?? false
+            if !Task.isCancelled { supportsSetParts = supports }
+        }
     }
 
     /// One tap's worth, as something `.fullScreenCover(item:)` can carry.
@@ -685,38 +783,60 @@ struct ItemDetailView: View {
         return bits.isEmpty ? nil : bits.joined(separator: " / ")
     }
 
+    private func refreshLoan() async {
+        guard let client = session.client else { return }
+        let account = session.currentServerID
+        do {
+            let loan = try await client.loan(itemID: item.id)
+            if account == session.currentServerID && !Task.isCancelled { currentLoan = loan }
+        } catch {
+            // The loan sheet reports the request error and offers a retry.
+        }
+    }
+
     private func load() async {
-        // `links` as well as `full`, because a save sets `full` - and this would
-        // then decline to fetch the fittings on a screen that has never had
-        // them. The guard is about "has this run", and after a save only half of
-        // it had.
-        guard full == nil || links == nil || images.isEmpty,
-              !loading, let client = session.client else { return }
+        guard !loading, let client = session.client else { return }
+        let scope = session.catalogScope
+        let cacheScope = scope.map { CatalogScope(account: $0.account, library: item.library?.id ?? $0.library) }
+        let key = "entry-\(item.id)"
         loading = true
-        // Fetched alongside the entry rather than after it, so the page does not
-        // grow a section a moment after somebody has started reading it.
+        loadProblem = nil
+        defer { loading = false }
         async let fetched = client.item(id: item.id)
         async let fitting = client.links(itemID: item.id)
-        // The pictures too, for the strips. Alongside the rest rather than
-        // after, so the page does not grow a section a moment after somebody has
-        // started reading it.
         async let pictures = client.images(itemID: item.id)
-        links = try? await fitting
-        images = (try? await pictures) ?? []
 
         do {
-            full = try await fetched
-        } catch let error as APIClient.Failure {
-            // A rejected credential is the one failure worth acting on here.
-            // Everything else is silent on purpose: the list's copy is already
-            // on screen and readable, so an error banner over it would report a
-            // problem that cost nothing - but a dead token costs the next screen
-            // too, and leaving it unsaid means tapping Edit into a wall.
-            if case let .signedOut(reason) = error {
-                session.signedOutByServer(reason)
-            }
+            let entry = try await fetched
+            guard scope == session.catalogScope, !Task.isCancelled else { return }
+            full = entry
+            cachedAt = nil
+            try? cacheScope?.write(CatalogSnapshot(value: entry, refreshed: Date()), key, cache: true)
         } catch {
-            // Cancellation, and anything else the list already survived.
+            guard scope == session.catalogScope, !Task.isCancelled else { return }
+            if case let .signedOut(reason) = error as? APIClient.Failure {
+                session.signedOutByServer(reason)
+                return
+            }
+            loadProblem = error.localizedDescription
+            if (error as? APIClient.Failure)?.allowsCachedRead == true {
+                if let saved = cacheScope?.read(CatalogSnapshot<Item>.self, key, cache: true) {
+                    full = saved.value
+                    cachedAt = saved.refreshed
+                } else {
+                    offlineWithoutDetails = true
+                }
+            }
+            return
+        }
+        offlineWithoutDetails = false
+        do {
+            let result = try await (fitting, pictures)
+            guard scope == session.catalogScope, !Task.isCancelled else { return }
+            (links, images) = result
+        } catch {
+            guard !Task.isCancelled else { return }
+            loadProblem = error.localizedDescription
         }
 
         // The history, once there is a price to have a history of - and **after**
@@ -736,6 +856,5 @@ struct ItemDetailView: View {
         if shown.valuation != nil, history.isEmpty {
             history = (try? await client.priceHistory(itemID: item.id).bands) ?? [:]
         }
-        loading = false
     }
 }

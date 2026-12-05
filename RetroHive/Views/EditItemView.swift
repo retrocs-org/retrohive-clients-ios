@@ -74,6 +74,9 @@ struct EditItemView: View {
     @State private var currencies: [(code: String, label: String)] = []
     @State private var scanning = false
     @State private var locations: [Location] = []
+    @State private var locationsLoaded = false
+    @State private var locationsProblem: String?
+    @State private var currenciesProblem: String?
     @State private var makingLocation = false
     @State private var saving = false
     @State private var problem: String?
@@ -177,9 +180,10 @@ struct EditItemView: View {
                         Text(place.label).tag(Int?.some(place.id))
                     }
                 }
-                if locations.isEmpty {
-                    // Said rather than left as an empty picker: locations are
-                    // per library and a shelf with none is ordinary, not broken.
+                if let locationsProblem {
+                    Text(locationsProblem).foregroundStyle(palette.bad)
+                    Button("Retry locations") { Task { await loadLocations() } }
+                } else if locationsLoaded && locations.isEmpty {
                     Text("No locations in this library yet.")
                         .font(.footnote)
                         .foregroundStyle(palette.dim)
@@ -280,6 +284,13 @@ struct EditItemView: View {
                 Text("Filling either of these marks the entry as sold.")
             }
 
+            if let currenciesProblem {
+                Section {
+                    Text(currenciesProblem).foregroundStyle(palette.bad)
+                    Button("Retry currencies") { Task { await loadCurrencies() } }
+                }
+            }
+
             if let problem {
                 Section {
                     Text(problem).font(.footnote).foregroundStyle(palette.bad)
@@ -325,15 +336,7 @@ struct EditItemView: View {
                     .disabled(saving || changes.isEmpty)
             }
         }
-        .task {
-            // The currency list, which needs an await - `onAppear` below is not
-            // async, and the fields it sets need no request.
-            //
-            // A failure leaves the list empty and the picker holds the entry's
-            // own value, which is better than a picker with nothing in it.
-            guard let client = session.client else { return }
-            currencies = (try? await client.currencies()) ?? []
-        }
+        .task { await loadCurrencies() }
         .onAppear {
             // From the entry, not from a default. A sheet opening on "Not
             // graded" over something graded Mint is one save away from losing
@@ -385,8 +388,29 @@ struct EditItemView: View {
             }
             .themedSheet()
         }
-        .task {
-            locations = (try? await session.client?.locations(libraryID: session.libraryID)) ?? []
+        .task { await loadLocations() }
+    }
+
+    private func loadLocations() async {
+        guard let client = session.client, let scope = session.catalogScope else { return }
+        do {
+            let places = try await client.locations(libraryID: scope.library)
+            guard scope == session.catalogScope, !Task.isCancelled else { return }
+            locations = places
+            locationsLoaded = true
+            locationsProblem = nil
+        } catch {
+            if !Task.isCancelled { locationsProblem = error.localizedDescription }
+        }
+    }
+
+    private func loadCurrencies() async {
+        guard let client = session.client else { return }
+        do {
+            currencies = try await client.currencies()
+            currenciesProblem = nil
+        } catch {
+            if !Task.isCancelled { currenciesProblem = error.localizedDescription }
         }
     }
 

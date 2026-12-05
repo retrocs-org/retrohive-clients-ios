@@ -30,3 +30,6 @@ Package.resolved
 # description, and cost an evening reading crash logs for a crash that was iOS
 # terminating the app on purpose.
 App/Info.plist
+
+# Release output from tools/release.py - rebuilt, never committed.
+/dist/

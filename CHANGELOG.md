@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `make archive` and `make upload` for App Store Connect
+- Release tooling: `make release` and verified GitHub publishing
+
 ## 1.0.0
 
 - Software, hardware, video and audio tabs

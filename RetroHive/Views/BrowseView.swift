@@ -17,6 +17,16 @@ struct BrowseView: View {
     @State private var loading = false
     @State private var problem: String?
     @State private var adding = false
+    @State private var batchScope: CatalogScope?
+    @State private var cachedAt: Date?
+    @State private var savedCount: Int?
+    @State private var fetchedAt: Date?
+    @State private var requestID = UUID()
+    @State private var displayQuery: String?
+    @State private var platformProblem: String?
+
+    private var cacheKey: String { "shelf-\(domain.rawValue)" }
+    private var canShowCache: Bool { !searching && platform == nil && !wishlist && !sold && !missingParts && filterLocation == nil && filterCondition == nil && !unboxed }
     @State private var scanning = false
     /// What a scan turned up: the entry to open, or a code that matched nothing.
     /// An entry to open directly, rather than by tapping a row.
@@ -25,7 +35,41 @@ struct BrowseView: View {
     /// entry opens one the same way, and a state called `scanned` holding
     /// something nobody scanned is a name that has to be read twice.
     @State private var opened: Item?
-    @State private var notFound: String?
+    @State private var barcodeMatches: BarcodeResult?
+    @State private var labelledLocation: LabelledLocation?
+    @State private var locationLabelScope: CatalogScope?
+    @State private var bulkScope: CatalogScope?
+    @State private var missingParts = false
+    @State private var supportsChecklists = false
+    @State private var supportsShelfActivity = false
+    @State private var supportsLibraryTools = false
+    @State private var showLoanDashboard = false
+    @State private var showActivityFeed = false
+    @State private var libraryLabelMode: LibraryLabelMode?
+    @State private var shelfWorkflow: ShelfWorkflow?
+    @State private var savedViews: [SavedCatalogueView] = []
+    @State private var newViewName = ""
+    @State private var namingView = false
+    @State private var managingViews = false
+    @State private var filterLocation: Int?
+    @State private var filterCondition: Condition?
+    @State private var unboxed = false
+    @State private var filterLocations: [Location] = []
+    @State private var filterLocationsProblem: String?
+
+    private var savedViewsKey: String { "saved-views-\(domain.rawValue)" }
+
+    private var canStartShelfCheck: Bool {
+        guard let scope = session.catalogScope else { return false }
+        return supportsShelfActivity ||
+            scope.read(ShelfCheckCheckpoint.self, ShelfCheckCheckpoint.key) != nil ||
+            scope.read([Location].self, "offline-shelf-locations", cache: true) != nil
+    }
+
+    private var editableItems: [Item] {
+        guard let scope = session.catalogScope else { return [] }
+        return items.filter { $0.canEdit == true && $0.library?.id == scope.library }
+    }
     /// Whether a search looks in every section or only this one.
     ///
     /// Everywhere by default, because that is what somebody typing a name wants:
@@ -45,7 +89,7 @@ struct BrowseView: View {
     /// switch each other off meant the toolbar had to hold both, which is how a
     /// third filter turned the whole group into an overflow "..." menu. Three
     /// states in one menu is what they always were.
-    enum ListFilter { case shelf, wanted, sold }
+    enum ListFilter: String { case shelf, wanted, sold }
     @State private var listFilter: ListFilter = .shelf
 
     /// Read where the old flags were, so the rest of the view reads as before.
@@ -99,14 +143,21 @@ struct BrowseView: View {
                 // the list shows; the scanner changes what somebody is looking
                 // at. Grouping them here rather than in the navigation bar puts
                 // every control for this list on the row the list starts at.
-                Button {
-                    scanning = true
+                Menu {
+                    if canStartShelfCheck {
+                        Button("Shelf Check", systemImage: "checklist.checked") { shelfWorkflow = .check }
+                    }
+                    Button("Scan one barcode") { scanning = true }
+                        .disabled(cachedAt != nil || session.usingCachedLibraries)
+                    if let scope = session.catalogScope, cachedAt == nil, !session.usingCachedLibraries {
+                        Button("Batch scan") { batchScope = scope }
+                    }
                 } label: {
                     Image(systemName: "barcode.viewfinder")
                         .font(.title3)
                         .foregroundStyle(palette.accent)
                 }
-                .buttonStyle(.borderless)
+                .accessibilityLabel("Scan barcodes")
 
                 // Beside the scanner rather than in the bar.
                 //
@@ -143,11 +194,29 @@ struct BrowseView: View {
 
     private var list: some View {
         List {
-            if let problem {
+            if let cachedAt {
+                Section {
+                    Label("Saved \(cachedAt.formatted(date: .abbreviated, time: .shortened))",
+                          systemImage: "wifi.slash")
+                    if let savedCount {
+                        Text("Searching \(savedCount) saved entries. Other entries may still match.")
+                            .font(.footnote).foregroundStyle(palette.dim)
+                    }
+                    if items.isEmpty && searching {
+                        Text("No matches in the saved entries.")
+                    }
+                }
+            }
+            if let problem = problem ?? session.libraryProblem {
                 Section {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(problem).font(.subheadline)
-                        Button("Try again") { Task { await reload() } }
+                        Button("Try again") {
+                            Task {
+                                await session.loadLibraries(force: true)
+                                await reload()
+                            }
+                        }
                             .font(.subheadline)
                     }
                     .padding(.vertical, 4)
@@ -155,12 +224,12 @@ struct BrowseView: View {
                 .listRowBackground(palette.base)
             }
 
-            if items.isEmpty && !loading && problem == nil {
+            if items.isEmpty && !loading && problem == nil && session.libraryProblem == nil {
                 Section {
                     // Told apart on purpose: an empty shelf and a search that
                     // matched nothing are different situations, and "nothing
                     // here" against a full library reads as a broken app.
-                    Text(emptyMessage)
+                    Text(missingParts ? "No entries with missing parts match these filters." : emptyMessage)
                         .foregroundStyle(palette.dim)
                 }
             }
@@ -185,7 +254,7 @@ struct BrowseView: View {
                     .listRowBackground(palette.base)
             }
 
-            if page < pages {
+            if page < pages && cachedAt == nil {
                 Section {
                     Button {
                         Task { await loadMore() }
@@ -231,6 +300,8 @@ struct BrowseView: View {
                 // known - and a page of results reshuffling under somebody who
                 // has just deleted one thing.
                 items.removeAll { $0.id == pushed.id }
+            } onSetPartsSaved: {
+                if missingParts { Task { await reload() } }
             }
         }
         .onSubmit(of: .search) { Task { await reload() } }
@@ -259,7 +330,35 @@ struct BrowseView: View {
                     // machines came back for this section, or the request
                     // failed. Pressing it should tell somebody that rather than
                     // ignoring them.
-                    if platforms.isEmpty {
+                    Menu("Saved views") {
+                        ForEach(savedViews) { view in
+                            Button(view.name) { applySavedView(view) }
+                        }
+                        Button("Save current view") { newViewName = ""; namingView = true }
+                        if !savedViews.isEmpty { Button("Manage saved views") { managingViews = true } }
+                    }
+                    Picker("Location", selection: $filterLocation) {
+                        Text("Any location").tag(Int?.none)
+                        if let filterLocation, !filterLocations.contains(where: { $0.id == filterLocation }) {
+                            Text("Location #\(filterLocation)").tag(Optional(filterLocation))
+                        }
+                        ForEach(filterLocations) { Text($0.label).tag(Optional($0.id)) }
+                    }
+                    if filterLocationsProblem != nil {
+                        Button("Retry locations") { Task { await loadSavedViewsAndLocations() } }
+                    }
+                    Picker("Condition", selection: $filterCondition) {
+                        Text("Any condition").tag(Condition?.none)
+                        ForEach(Condition.allCases) { Text($0.label).tag(Optional($0)) }
+                    }
+                    Toggle("Unboxed only", isOn: $unboxed)
+                    if supportsChecklists {
+                        Toggle("Missing parts only", isOn: $missingParts)
+                    }
+                    if let platformProblem {
+                        Text(platformProblem)
+                        Button("Retry platforms") { Task { await loadPlatforms() } }
+                    } else if platforms.isEmpty {
                         Text("No machines on this shelf")
                     }
                     // "Every platform" first, because clearing a filter should
@@ -346,19 +445,48 @@ struct BrowseView: View {
                 // whether anything in the list could be edited. An empty list
                 // in a library somebody may write to still offers it, which is
                 // the case where adding matters most.
-                if session.libraryID != nil {
-                    Button {
-                        adding = true
+                if session.catalogScope != nil && cachedAt == nil && !session.usingCachedLibraries {
+                    Menu {
+                        Button("Add item", systemImage: "plus") { adding = true }
+                        if let scope = session.catalogScope {
+                            Button("Bulk edit", systemImage: "checklist") { bulkScope = scope }
+                                .disabled(editableItems.isEmpty)
+                            Button("Location labels", systemImage: "qrcode") { locationLabelScope = scope }
+                            Button("Print label sheet", systemImage: "printer") { libraryLabelMode = .sheet }
+                            Button("Find and reprint label", systemImage: "magnifyingglass") { libraryLabelMode = .reprint }
+                            if supportsLibraryTools {
+                                Button("Library loans", systemImage: "shippingbox") { showLoanDashboard = true }
+                                Button("Library activity", systemImage: "clock.arrow.circlepath") { showActivityFeed = true }
+                            }
+                            if supportsShelfActivity {
+                                Button("Shelf Check", systemImage: "checklist.checked") { shelfWorkflow = .check }
+                                Button("Quick Move", systemImage: "shippingbox.and.arrow.backward") { shelfWorkflow = .move }
+                            }
+                        }
                     } label: {
-                        Image(systemName: "plus")
+                        Image(systemName: "plus.circle")
                     }
+                    .accessibilityLabel("Catalogue actions")
                 }
             }
         }
-        .refreshable { await reload() }
+        .refreshable {
+            await session.loadLibraries(force: true)
+            await reload()
+        }
+        .sheet(item: $batchScope) { scope in
+            NavigationStack {
+                BatchScanView(domain: domain, scope: scope,
+                              initialStatus: wishlist ? .wishlist : .owned) { _ in
+                    Task { await reload() }
+                }
+            }
+            .environmentObject(session)
+            .themedSheet()
+        }
         .sheet(isPresented: $scanning) {
             NavigationStack {
-                ScannerSheet(title: "Scan") { code in
+                ScannerSheet(title: "Scan", acceptsLabels: true) { code in
                     Task { await lookUp(code) }
                 }
             }
@@ -378,13 +506,72 @@ struct BrowseView: View {
                 opened = nil
             }
         }
-        .alert("Not on this shelf", isPresented: .constant(notFound != nil)) {
-            Button("OK") { notFound = nil }
-        } message: {
-            // The code, because the next thing somebody does is check they
-            // scanned the right box - and a scanner that says only "no" gives
-            // them nothing to check against.
-            Text(notFound.map { "Nothing here has the barcode \($0)." } ?? "")
+        .sheet(item: $barcodeMatches) { result in
+            NavigationStack { BarcodeMatchesView(result: result) }
+                .themedSheet()
+        }
+        .navigationDestination(item: $labelledLocation) { entry in
+            if let client = session.client { LabelledLocationView(target: entry, client: client) }
+        }
+        .sheet(item: $locationLabelScope) { scope in
+            NavigationStack { LocationLabelPicker(scope: scope) }
+                .themedSheet()
+        }
+        .sheet(item: $bulkScope) { scope in
+            NavigationStack {
+                BulkEditView(scope: scope, items: editableItems, recordsActivity: supportsShelfActivity) { _ in
+                    Task { await reload() }
+                }
+            }
+            .themedSheet()
+        }
+        .alert("Save catalogue view", isPresented: $namingView) {
+            TextField("Name", text: $newViewName)
+            Button("Save") { saveCurrentView() }
+            Button("Cancel", role: .cancel) {}
+        }
+        .sheet(isPresented: $managingViews) {
+            NavigationStack {
+                List {
+                    if savedViews.isEmpty { Text("No saved views.") }
+                    ForEach(savedViews) { view in
+                        Button(view.name) { applySavedView(view); managingViews = false }
+                    }
+                    .onDelete { offsets in
+                        var updated = savedViews
+                        updated.remove(atOffsets: offsets)
+                        storeSavedViews(updated)
+                    }
+                }
+                .navigationTitle("Saved catalogue views")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { managingViews = false } } }
+            }
+            .themedSheet()
+        }
+        .sheet(item: $libraryLabelMode) { mode in
+            if let scope = session.catalogScope {
+                NavigationStack { LibraryLabelsView(scope: scope, mode: mode) }.themedSheet()
+            }
+        }
+        .sheet(isPresented: $showLoanDashboard) {
+            if let scope = session.catalogScope {
+                NavigationStack { LibraryLoansView(scope: scope) }.themedSheet()
+            }
+        }
+        .sheet(isPresented: $showActivityFeed) {
+            if let scope = session.catalogScope {
+                NavigationStack { LibraryActivityView(scope: scope) }.themedSheet()
+            }
+        }
+        .sheet(item: $shelfWorkflow) { mode in
+            if let scope = session.catalogScope {
+                NavigationStack {
+                    ShelfWorkflowView(mode: mode, scope: scope) {
+                        Task { await reload() }
+                    }
+                }
+                .themedSheet()
+            }
         }
         .sheet(isPresented: $adding) {
             NavigationStack {
@@ -417,16 +604,52 @@ struct BrowseView: View {
             .themedSheet()
         }
         .task { await first() }
-        .task(id: session.libraryID) { await loadPlatforms() }
+        .task(id: session.catalogScope) { await loadPlatforms() }
+        .task(id: session.catalogScope) { await loadSavedViewsAndLocations() }
+        .task(id: session.currentServerID) {
+            supportsChecklists = false
+            missingParts = false
+            guard let client = session.client else { return }
+            let supports = (try? await client.supportsSetCompleteness()) ?? false
+            if !Task.isCancelled { supportsChecklists = supports }
+        }
+        .task(id: session.currentServerID) {
+            supportsShelfActivity = false
+            guard let client = session.client else { return }
+            let supports = (try? await client.supportsShelfActivity()) ?? false
+            if !Task.isCancelled { supportsShelfActivity = supports }
+        }
+        .task(id: session.currentServerID) {
+            supportsLibraryTools = false
+            guard let client = session.client else { return }
+            let supports = (try? await client.supportsLibraryActivityTools()) ?? false
+            if !Task.isCancelled { supportsLibraryTools = supports }
+        }
         // A tab that is already drawn reloads when the library changes; one that
         // is not runs `first()` when it appears. Between them every tab shows the
         // shelf that was chosen, whichever was in front when it happened.
-        .onChange(of: session.libraryID) { _, _ in
-            // A platform belongs to a library as much as to a section, so a
-            // filter set on one shelf would show an empty other one.
+        .onChange(of: session.catalogScope) { _, _ in
+            requestID = UUID()
             platform = nil
+            filterLocation = nil
+            filterCondition = nil
+            unboxed = false
+            items = []
+            platforms = []
+            platformProblem = nil
+            cachedAt = nil
+            savedCount = nil
+            fetchedAt = nil
+            displayQuery = nil
+            opened = nil
+            labelledLocation = nil
+            barcodeMatches = nil
             Task { await reload() }
         }
+        .onChange(of: filterLocation) { _, _ in Task { await reload() } }
+        .onChange(of: filterCondition) { _, _ in Task { await reload() } }
+        .onChange(of: unboxed) { _, _ in Task { await reload() } }
+        .onChange(of: missingParts) { _, _ in Task { await reload() } }
         .onChange(of: listFilter) { _, _ in Task { await reload() } }
         .onChange(of: platform) { _, _ in Task { await reload() } }
         .onChange(of: session.sort) { _, _ in Task { await reload() } }
@@ -471,41 +694,43 @@ struct BrowseView: View {
         items.first { $0.id == item.id } ?? item
     }
 
-    /// What the shelf has with that code.
-    ///
-    /// One match opens it. More than one is a real case - two copies of the same
-    /// release - and the list is filtered to the code rather than a choice being
-    /// forced, because "which of these two" is a question the entries themselves
-    /// answer better than a dialog.
     private func lookUp(_ code: String) async {
         guard let client = session.client else { return }
+        let account = session.currentServerID
+        let scope = session.catalogScope
+        problem = nil
         do {
-            let result = try await client.barcode(code)
-            if result.items.count == 1 {
-                opened = result.items[0]
-            } else if result.items.count > 1 {
-                // Two copies of one release is a real thing to own. The list
-                // shows both rather than a dialog asking which - the entries
-                // themselves answer that better, one being boxed and the other
-                // not.
-                //
-                // `search` is deliberately not set to the code. It is the text
-                // in the search box, and writing a barcode into it would show a
-                // filter somebody did not type and reload it away on the next
-                // change - the list is already what was asked for.
-                items = result.items
-                pages = 1
+            if CatalogueLabel.hasPrefix(code) {
+                guard let label = CatalogueLabel(code: code, root: client.baseURL) else {
+                    problem = "This label is invalid or belongs to another RetroHive server."
+                    return
+                }
+                switch label {
+                case let .item(id):
+                    let item = try await client.item(id: id)
+                    guard account == session.currentServerID, scope == session.catalogScope else { return }
+                    opened = item
+                case let .location(library, id):
+                    let locations = try await client.locations(libraryID: library)
+                    guard account == session.currentServerID, scope == session.catalogScope else { return }
+                    guard let place = locations.first(where: { $0.id == id }) else {
+                        problem = "This location is unavailable."
+                        return
+                    }
+                    labelledLocation = LabelledLocation(libraryID: library, location: place)
+                }
             } else {
-                notFound = result.barcode
-            }
-        } catch let error as APIClient.Failure {
-            if case let .signedOut(reason) = error {
-                session.signedOutByServer(reason)
-            } else {
-                problem = error.errorDescription
+                let result = try await client.barcode(code)
+                guard account == session.currentServerID, scope == session.catalogScope else { return }
+                barcodeMatches = result
             }
         } catch {
-            problem = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            guard account == session.currentServerID, scope == session.catalogScope else { return }
+            if case let .signedOut(reason) = error as? APIClient.Failure {
+                session.signedOutByServer(reason)
+            } else {
+                problem = error.localizedDescription
+            }
         }
     }
 
@@ -514,16 +739,21 @@ struct BrowseView: View {
     /// Scoped to the section and the library, so the Video tab is not offered the
     /// Amiga - the same call the new-entry form makes, and the same reason.
     private func loadPlatforms() async {
-        guard let client = session.client else { return }
-        // Only what this section actually holds. A filter offering a machine with
-        // nothing on it is a filter that empties the page.
-        platforms = (try? await client.platforms(domain: domain,
-                                                 libraryID: session.libraryID,
-                                                 nonEmpty: true)) ?? []
-        // A filter naming a platform this section no longer has would show
-        // nothing with no way to see why.
-        if let platform, !platforms.contains(where: { $0.slug == platform }) {
-            self.platform = nil
+        guard let client = session.client, let scope = session.catalogScope else {
+            platforms = []
+            return
+        }
+        do {
+            let result = try await client.platforms(domain: domain, libraryID: scope.library, nonEmpty: true)
+            guard !Task.isCancelled, scope == session.catalogScope else { return }
+            platforms = result
+            platformProblem = nil
+            if let platform, !platforms.contains(where: { $0.slug == platform }) {
+                self.platform = nil
+            }
+        } catch {
+            guard !Task.isCancelled, scope == session.catalogScope else { return }
+            platformProblem = error.localizedDescription
         }
     }
 
@@ -534,54 +764,130 @@ struct BrowseView: View {
         await reload()
     }
 
-    private func reload() async {
-        page = 1
-        await fetch(replacing: true)
-    }
+    private func reload() async { await fetch(page: 1) }
 
     private func loadMore() async {
-        page += 1
-        await fetch(replacing: false)
+        guard !loading, page < pages else { return }
+        await fetch(page: page + 1)
     }
 
-    private func fetch(replacing: Bool) async {
+    private func loadSavedViewsAndLocations() async {
+        guard let scope = session.catalogScope else { savedViews = []; filterLocations = []; return }
+        savedViews = scope.read([SavedCatalogueView].self, savedViewsKey) ?? []
+        filterLocations = scope.read([Location].self, "offline-shelf-locations", cache: true) ?? []
         guard let client = session.client else { return }
+        do {
+            let places = try await client.locations(libraryID: scope.library)
+            guard scope == session.catalogScope, !Task.isCancelled else { return }
+            filterLocations = places
+            filterLocationsProblem = nil
+        } catch {
+            if !Task.isCancelled { filterLocationsProblem = error.localizedDescription }
+        }
+    }
+
+    private func saveCurrentView() {
+        let name = newViewName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        let view = SavedCatalogueView(id: UUID(), name: name, search: search, everywhere: everywhere,
+                                     listFilter: listFilter.rawValue, platform: platform, missingParts: missingParts,
+                                     sort: session.sort, locationID: filterLocation, condition: filterCondition, unboxed: unboxed)
+        storeSavedViews(savedViews + [view])
+    }
+
+    private func storeSavedViews(_ updated: [SavedCatalogueView]) {
+        guard let scope = session.catalogScope else { return }
+        do {
+            try scope.write(updated, savedViewsKey)
+            savedViews = updated
+        } catch { problem = error.localizedDescription }
+    }
+
+    private func applySavedView(_ view: SavedCatalogueView) {
+        search = view.search
+        everywhere = view.everywhere
+        listFilter = ListFilter(rawValue: view.listFilter) ?? .shelf
+        platform = view.platform
+        missingParts = view.missingParts && supportsChecklists
+        session.sort = view.sort
+        filterLocation = view.locationID
+        filterCondition = view.condition
+        unboxed = view.unboxed
+        Task { await reload() }
+    }
+
+    private func fetch(page requestedPage: Int) async {
+        guard let client = session.client, let scope = session.catalogScope else {
+            loading = false
+            return
+        }
+        let searchText = search
+        let isSearch = searching
+        let allDomains = isSearch && everywhere
+        let mayReadSnapshots = platform == nil && !wishlist && !sold && !missingParts && filterLocation == nil && filterCondition == nil && !unboxed
+        let query = "\(search)|\(everywhere)|\(listFilter)|\(platform ?? "")|\(session.sort)|\(missingParts)|\(filterLocation ?? 0)|\(filterCondition?.rawValue ?? "")|\(unboxed)"
+        if query != displayQuery {
+            items = []
+            cachedAt = nil
+            savedCount = nil
+            fetchedAt = nil
+            pages = 1
+        }
+        let cacheable = canShowCache
+        let request = UUID()
+        requestID = request
         loading = true
         problem = nil
+        defer { if requestID == request { loading = false } }
         do {
-            // Null domain means every section - but only while there is something
-            // to search for. An empty box is the section somebody is standing
-            // in, which is what the four tabs are for.
-            let scope: Domain? = (searching && everywhere) ? nil : domain
-            let answer = try await client.items(domain: scope, libraryID: session.libraryID,
-                                                search: search, page: page,
+            let section: Domain? = (searching && everywhere) ? nil : domain
+            let answer = try await client.items(domain: section, libraryID: scope.library,
+                                                search: search, page: requestedPage,
                                                 status: wishlist ? .wishlist : (sold ? .sold : nil),
-                                                sort: session.sort,
-                                                platform: platform)
-            if replacing { items = answer.items } else { items += answer.items }
+                                                sort: session.sort, platform: platform, missingParts: missingParts,
+                                                locationID: filterLocation, condition: filterCondition, unboxed: unboxed)
+            guard requestID == request, scope == session.catalogScope, !Task.isCancelled else { return }
+            let results = unboxed ? answer.items.filter { $0.hasBox == false } : answer.items
+            if requestedPage == 1 { items = results } else { items += results }
+            page = requestedPage
             pages = answer.pages
-        } catch is CancellationError {
-            // Not a failure. A `.task` is cancelled when its view goes away, and
-            // reporting that as an error paints a red line across a screen
-            // nobody is looking at any more - which is exactly what the Android
-            // client did until the same catch was split there.
-        } catch let error as APIClient.Failure {
-            if case let .signedOut(reason) = error {
-                // The whole app goes back to the sign-in screen; there is nothing
-                // for this list to display.
-                session.signedOutByServer(reason)
-            } else {
-                problem = error.errorDescription
-                if !replacing { page -= 1 }
+            cachedAt = nil
+            savedCount = nil
+            displayQuery = query
+            let updated = Date()
+            fetchedAt = updated
+            if cacheable {
+                try? scope.write(CatalogSnapshot(value: items, refreshed: updated), cacheKey, cache: true)
             }
         } catch {
-            problem = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            // A failed page two leaves page one on screen and the counter where
-            // it was, so pressing again retries rather than skipping a page.
-            if !replacing { page -= 1 }
+            guard requestID == request, scope == session.catalogScope, !Task.isCancelled else { return }
+            if case let .signedOut(reason) = error as? APIClient.Failure {
+                session.signedOutByServer(reason)
+                return
+            }
+            problem = error.localizedDescription
+            if requestedPage == 1, (error as? APIClient.Failure)?.allowsCachedRead == true {
+                cachedAt = fetchedAt
+                if mayReadSnapshots && (items.isEmpty || isSearch) {
+                    let domains = allDomains ? Domain.allCases : [domain]
+                    let snapshots = domains.compactMap {
+                        scope.read(CatalogSnapshot<[Item]>.self, "shelf-\($0.rawValue)", cache: true)
+                    }
+                    if let timestamp = snapshots.map(\.refreshed).min() {
+                        var seen: Set<Int> = []
+                        let saved = snapshots.flatMap(\.value).filter { seen.insert($0.id).inserted }
+                        items = savedCatalogueSearch(saved, query: searchText)
+                        cachedAt = timestamp
+                        savedCount = isSearch ? saved.count : nil
+                        displayQuery = query
+                        page = 1
+                        pages = 1
+                    }
+                }
+            }
         }
-        loading = false
     }
+
 }
 
 /// One entry in the list.

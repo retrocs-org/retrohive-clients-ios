@@ -102,7 +102,7 @@ BUILD_DEST := generic/platform=iOS Simulator
 FIND_SIM := xcrun simctl list devices available | \
             sed -n 's/^ *iPhone[^(]*(\([0-9A-Fa-f-]\{36\}\)).*/\1/p' | tail -1
 
-.PHONY: help project open build run test device install devices teams destinations lint lint-fix clean
+.PHONY: help project open build run test device install devices teams destinations lint lint-fix clean archive upload
 
 ## The simulator and the phone are separate targets on purpose
 ##
@@ -126,6 +126,10 @@ help:
 	@echo "    make install DEVICE=...         a particular one, if several are paired"
 	@echo "    make devices                    what this Mac can install onto"
 	@echo "    make teams                      signing teams it has a certificate for"
+	@echo
+	@echo "  App Store"
+	@echo "    make archive TEAM=ABCDE12345    a signed Release archive, in dist/ios"
+	@echo "    make upload  TEAM=...           and send it to App Store Connect (needs an API key, see BUILD.md)"
 	@echo
 	@echo "  Both"
 	@echo "    make project             regenerate the Xcode project"
@@ -375,3 +379,80 @@ destinations:
 
 clean:
 	rm -rf $(PROJECT) $(ROOT)/.build $(ROOT)/DerivedData
+
+## A Release archive for the App Store
+##
+## Under dist/ios rather than build/: on a case-insensitive Mac, build/ and the
+## BUILD file are one path - the trap the Android client already fell into.
+## dist/ is ignored by git and by the release tool.
+##
+## Signed for development here; `make upload` re-signs it for distribution when
+## it exports, which is the order Xcode's own Organizer uses. The build number
+## comes from BUILD, as everywhere, and App Store Connect refuses one it has
+## seen before - `make bump-build` first.
+ARCHIVE    := $(ROOT)/dist/ios/RetroHive.xcarchive
+EXPORT_DIR := $(ROOT)/dist/ios/export
+
+archive: project
+	@test -n "$(TEAM)" || { echo "No Team ID: make archive TEAM=ABCDE12345 (make teams lists them)" >&2; exit 1; }
+	@echo "Archiving build $(BUILD_NUMBER) for team $(TEAM)"
+	rm -rf "$(ARCHIVE)"
+	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Release \
+	    -destination 'generic/platform=iOS' \
+	    -archivePath "$(ARCHIVE)" \
+	    $(VERSION_ARG) \
+	    DEVELOPMENT_TEAM=$(TEAM) \
+	    CODE_SIGN_STYLE=Automatic \
+	    CODE_SIGN_IDENTITY="Apple Development" \
+	    -allowProvisioningUpdates \
+	    archive
+	@echo
+	@echo "  $(ARCHIVE)"
+	@echo "  Next: make upload TEAM=$(TEAM)"
+
+## Export the archive and upload it to App Store Connect
+##
+## With an App Store Connect API key, so no Apple ID password is involved and it
+## works over SSH: App Store Connect > Users and Access > Integrations > Keys,
+## role App Manager. Keep the .p8 where altool and Xcode look for it:
+##
+##   ~/.appstoreconnect/private_keys/AuthKey_<KEY_ID>.p8
+##
+##   make upload TEAM=ABCDE12345 ASC_KEY_ID=XXXXXXXXXX ASC_ISSUER_ID=xxxxxxxx-xxxx-...
+##
+## The build appears in TestFlight once Apple has processed it; submitting it
+## for review stays a decision made in App Store Connect.
+ASC_KEY_ID    ?=
+ASC_ISSUER_ID ?=
+ASC_KEY_PATH  ?= $(HOME)/.appstoreconnect/private_keys/AuthKey_$(ASC_KEY_ID).p8
+
+upload:
+	@test -d "$(ARCHIVE)" || { echo "No archive yet: make archive TEAM=..." >&2; exit 1; }
+	@test -n "$(TEAM)" || { echo "No Team ID: make upload TEAM=ABCDE12345" >&2; exit 1; }
+	@test -n "$(ASC_KEY_ID)" -a -n "$(ASC_ISSUER_ID)" || { \
+	    echo "Needs an App Store Connect API key:" >&2; \
+	    echo "    make upload TEAM=$(TEAM) ASC_KEY_ID=... ASC_ISSUER_ID=..." >&2; \
+	    echo "BUILD.md says where to make one and where the .p8 goes." >&2; exit 1; }
+	@test -f "$(ASC_KEY_PATH)" || { echo "No key file at $(ASC_KEY_PATH)" >&2; exit 1; }
+	@mkdir -p "$(EXPORT_DIR)"
+	@printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+	    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+	    '<plist version="1.0"><dict>' \
+	    '<key>method</key><string>app-store-connect</string>' \
+	    '<key>destination</key><string>upload</string>' \
+	    '<key>teamID</key><string>$(TEAM)</string>' \
+	    '<key>signingStyle</key><string>automatic</string>' \
+	    '<key>manageAppVersionAndBuildNumber</key><false/>' \
+	    '</dict></plist>' > "$(EXPORT_DIR)/ExportOptions.plist"
+	xcodebuild -exportArchive \
+	    -archivePath "$(ARCHIVE)" \
+	    -exportOptionsPlist "$(EXPORT_DIR)/ExportOptions.plist" \
+	    -exportPath "$(EXPORT_DIR)" \
+	    -allowProvisioningUpdates \
+	    -authenticationKeyPath "$(ASC_KEY_PATH)" \
+	    -authenticationKeyID "$(ASC_KEY_ID)" \
+	    -authenticationKeyIssuerID "$(ASC_ISSUER_ID)"
+	@echo
+	@echo "  Uploaded build $(BUILD_NUMBER). It shows in TestFlight once Apple has processed it."
+
+include tools/release.mk

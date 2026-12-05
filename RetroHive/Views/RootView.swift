@@ -296,6 +296,7 @@ struct RootView: View {
                                 }
                             }
                     }
+                    .id(session.currentServerID)
                     .tabItem { Label(domain.title, systemImage: domain.symbol) }
                     .tag(domain)
                 }

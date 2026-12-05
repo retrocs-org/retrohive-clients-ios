@@ -7,19 +7,27 @@ import Security
 /// read it. `AfterFirstUnlock` rather than `WhenUnlocked` so a background sync
 /// works with the phone in a pocket.
 enum Keychain {
-    static func store(_ token: String, for instance: UUID) throws {
+    static func store(_ token: String, for instance: UUID,
+                      update: (CFDictionary, CFDictionary) -> OSStatus = SecItemUpdate) throws {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "se.retrohive.token",
             kSecAttrAccount as String: instance.uuidString,
         ]
-        SecItemDelete(query as CFDictionary)
-
         var insert = query
-        insert[kSecValueData as String] = Data(token.utf8)
         insert[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
 
-        let status = SecItemAdd(insert as CFDictionary, nil)
+        let data = Data(token.utf8)
+        insert[kSecValueData as String] = data
+        let addStatus = SecItemAdd(insert as CFDictionary, nil)
+        let status: OSStatus
+        if addStatus == errSecDuplicateItem {
+            status = update(query as CFDictionary, [
+                kSecValueData as String: data,
+            ] as CFDictionary)
+        } else {
+            status = addStatus
+        }
         guard status == errSecSuccess else {
             // APIClient.Failure, not a type of its own: a failed keychain write
             // stops a sign-in, and the sign-in screen already knows how to show

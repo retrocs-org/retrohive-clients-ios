@@ -23,6 +23,7 @@ struct PhotosView: View {
     @State private var images: [ItemImage] = []
     @State private var loading = true
     @State private var problem: String?
+    @State private var loadProblem: String?
 
     /// The picked or captured image, held while its kind and caption are chosen.
     /// Uploading straight from the picker would file every photograph as "Other"
@@ -150,6 +151,12 @@ struct PhotosView: View {
                 .listRowBackground(palette.surface)
             }
 
+            if let loadProblem {
+                Section {
+                    Text(loadProblem).font(.footnote).foregroundStyle(palette.bad)
+                    Button("Retry loading photos") { Task { await load() } }
+                }
+            }
             if let problem {
                 Section {
                     Text(problem).font(.footnote).foregroundStyle(palette.bad)
@@ -346,8 +353,13 @@ struct PhotosView: View {
     private func load() async {
         guard let client = session.client else { return }
         loading = true
-        images = (try? await client.images(itemID: item.id)) ?? []
-        loading = false
+        defer { loading = false }
+        do {
+            images = try await client.images(itemID: item.id)
+            loadProblem = nil
+        } catch {
+            if !Task.isCancelled { loadProblem = error.localizedDescription }
+        }
     }
 
     private func upload() {
@@ -383,20 +395,39 @@ struct PhotosView: View {
     /// Adding, covering and deleting all change what the entry shows - a cover
     /// most obviously, but a deleted cover changes it too.
     private func makeCover(_ image: ItemImage) {
-        guard let client = session.client else { return }
-        Task {
-            _ = try? await client.updateImage(id: image.id, changes: ["is_primary": true])
-            await load()
-            picturesChanged()
+        changePhotos { client in
+            _ = try await client.updateImage(id: image.id, changes: ["is_primary": true])
         }
     }
 
     private func remove(_ image: ItemImage) {
+        changePhotos { client in
+            try await client.deleteImage(id: image.id)
+        }
+    }
+
+    private func changePhotos(_ change: @escaping (APIClient) async throws -> Void) {
         guard let client = session.client else { return }
+        problem = nil
         Task {
-            try? await client.deleteImage(id: image.id)
-            await load()
-            picturesChanged()
+            await Self.applyPhotoChange({
+                try await change(client)
+            }, onSuccess: {
+                await load()
+                picturesChanged()
+            }, onFailure: { problem = $0 })
+        }
+    }
+
+    @MainActor
+    static func applyPhotoChange(_ change: () async throws -> Void,
+                                 onSuccess: () async -> Void,
+                                 onFailure: (String) -> Void) async {
+        do {
+            try await change()
+            await onSuccess()
+        } catch {
+            if !Task.isCancelled { onFailure(error.localizedDescription) }
         }
     }
 }

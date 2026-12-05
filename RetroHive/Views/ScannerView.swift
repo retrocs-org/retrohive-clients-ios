@@ -13,25 +13,39 @@ import AVFoundation
 /// own inventory labels are printed in, which is a real case for a shelf that
 /// has been catalogued before.
 struct ScannerView: UIViewControllerRepresentable {
-    /// Handed the code, once. The sheet closes on the first read.
+    var continuous = false
+    var acceptsLabels = false
+    var acceptingCodes = true
     let onFound: (String) -> Void
     let onFailed: (String) -> Void
 
     func makeUIViewController(context: Context) -> ScannerController {
         let c = ScannerController()
+        c.continuous = continuous
+        c.acceptsLabels = acceptsLabels
+        c.acceptingCodes = acceptingCodes
         c.onFound = onFound
         c.onFailed = onFailed
         return c
     }
 
-    func updateUIViewController(_ uiViewController: ScannerController, context: Context) {}
+    func updateUIViewController(_ uiViewController: ScannerController, context: Context) {
+        uiViewController.acceptingCodes = acceptingCodes
+        uiViewController.onFound = onFound
+        uiViewController.onFailed = onFailed
+    }
 }
 
 final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+    var continuous = false
+    var acceptsLabels = false
+    var acceptingCodes = true
+    private var lastCode: String?
     var onFound: ((String) -> Void)?
     var onFailed: ((String) -> Void)?
 
     private let session = AVCaptureSession()
+    private let captureQueue = DispatchQueue(label: "se.retrohive.scanner.capture")
     private var preview: AVCaptureVideoPreviewLayer?
     /// One code per presentation. A barcode in view is read many times a second,
     /// and without this the sheet would try to close on every frame.
@@ -61,7 +75,9 @@ final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsD
         // Set after adding the output: the available types are empty until then,
         // and assigning an unavailable type raises an exception rather than
         // failing quietly.
-        output.metadataObjectTypes = [.ean13, .ean8, .upce, .code128, .code39]
+        var supported: [AVMetadataObject.ObjectType] = [.ean13, .ean8, .upce, .code128, .code39]
+        if acceptsLabels { supported.append(.qr) }
+        output.metadataObjectTypes = supported.filter { output.availableMetadataObjectTypes.contains($0) }
 
         let layer = AVCaptureVideoPreviewLayer(session: session)
         layer.videoGravity = .resizeAspectFill
@@ -71,7 +87,7 @@ final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsD
 
         // Off the main thread: starting a session blocks for a noticeable
         // moment, and doing it here freezes the sheet as it appears.
-        Task.detached { [session] in session.startRunning() }
+        captureQueue.async { [session] in session.startRunning() }
     }
 
     override func viewDidLayoutSubviews() {
@@ -81,19 +97,21 @@ final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsD
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        if session.isRunning {
-            Task.detached { [session] in session.stopRunning() }
+        captureQueue.async { [session] in
+            if session.isRunning { session.stopRunning() }
         }
     }
 
     func metadataOutput(_ output: AVCaptureMetadataOutput,
                         didOutput objects: [AVMetadataObject],
                         from connection: AVCaptureConnection) {
-        guard !handled,
+        guard acceptingCodes, !handled,
               let object = objects.first as? AVMetadataMachineReadableCodeObject,
               let value = object.stringValue?.trimmingCharacters(in: .whitespaces),
               !value.isEmpty else { return }
-        handled = true
+        guard value != lastCode else { return }
+        lastCode = value
+        handled = !continuous
         // A short haptic, because somebody holding a phone at a shelf is looking
         // at the box rather than at the screen.
         UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -104,37 +122,38 @@ final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsD
 /// The scanner as a sheet: a live preview, a line of guidance, and a way out.
 struct ScannerSheet: View {
     let title: String
+    var acceptsLabels = false
     let onFound: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.palette) private var palette
     @State private var problem: String?
+    @State private var enteringCode = false
+    @State private var enteredCode = ""
 
     var body: some View {
         ZStack {
-            if let problem {
-                VStack(spacing: 12) {
-                    Text(problem)
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(palette.text)
-                    Text("You can still type the number by hand.")
-                        .font(.footnote)
-                        .foregroundStyle(palette.dim)
+            if enteringCode || problem != nil {
+                Form {
+                    if let problem { Text(problem) }
+                    TextField("Enter code", text: $enteredCode)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .onSubmit { submit(enteredCode) }
+                    Button(acceptsLabels ? "Look up code" : "Use code") { submit(enteredCode) }
+                        .disabled(enteredCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .padding(28)
             } else {
                 ScannerView(
-                    onFound: { code in
-                        onFound(code)
-                        dismiss()
-                    },
+                    acceptsLabels: acceptsLabels,
+                    onFound: submit,
                     onFailed: { problem = $0 }
                 )
                 .ignoresSafeArea()
 
                 VStack {
                     Spacer()
-                    Text("Point the camera at the barcode")
+                    Text(acceptsLabels ? "Point the camera at a barcode or RetroHive label" : "Point the camera at the barcode")
                         .font(.footnote)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14)
@@ -151,6 +170,18 @@ struct ScannerSheet: View {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") { dismiss() }
             }
+            if problem == nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(enteringCode ? "Camera" : "Enter code") { enteringCode.toggle() }
+                }
+            }
         }
+    }
+
+    private func submit(_ rawCode: String) {
+        let value = rawCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return }
+        onFound(value)
+        dismiss()
     }
 }

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SwiftUI
 
@@ -17,7 +18,8 @@ final class Session: ObservableObject {
     @Published private(set) var accountName: String?
     @Published private(set) var token: String?
 
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
+    private let fetchLibraries: (APIClient) async throws -> [Library]
     private static let addressKey = "instance.address"
     private static let accountKey = "instance.account"
     private static let flavourKey = "appearance.flavour"
@@ -39,7 +41,10 @@ final class Session: ObservableObject {
     /// Which of them is in front.
     @Published private(set) var currentServerID: UUID?
 
-    init() {
+    init(defaults: UserDefaults = .standard,
+         fetchLibraries: @escaping (APIClient) async throws -> [Library] = { try await $0.libraries() }) {
+        self.defaults = defaults
+        self.fetchLibraries = fetchLibraries
         servers = Self.loadServers(defaults)
         currentServerID = servers.first(where: { $0.isCurrent })?.id ?? servers.first?.id
 
@@ -100,6 +105,15 @@ final class Session: ObservableObject {
         var address: String
         var accountName: String?
         var isCurrent: Bool
+        var userID: Int? = nil
+
+        var catalogAccount: UUID {
+            guard let userID, let root = APIClient.apiRoot(from: address) else { return id }
+            let bytes = Array(SHA256.hash(data: Data("\(root.absoluteString)|\(userID)".utf8)).prefix(16))
+            return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5],
+                               bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11],
+                               bytes[12], bytes[13], bytes[14], bytes[15]))
+        }
 
         /// What to show in a menu: the host, without the scheme somebody typed.
         var label: String {
@@ -120,6 +134,15 @@ final class Session: ObservableObject {
     private static func saveServers(_ rows: [Server], _ defaults: UserDefaults) {
         guard let data = try? JSONEncoder().encode(rows) else { return }
         defaults.set(data, forKey: serversKey)
+    }
+
+    private var catalogAccount: UUID? {
+        servers.first(where: { $0.id == currentServerID })?.catalogAccount
+    }
+
+    var catalogScope: CatalogScope? {
+        guard isSignedIn, let catalogAccount, let libraryID else { return nil }
+        return CatalogScope(account: catalogAccount, library: libraryID)
     }
 
     var isSignedIn: Bool { token != nil && root != nil }
@@ -172,7 +195,17 @@ final class Session: ObservableObject {
     @Published var sort: SortOrder = .title
 
     @Published private(set) var libraries: [Library] = []
-    @Published var libraryID: Int?
+    @Published var libraryID: Int? {
+        didSet {
+            if let libraryID, let catalogAccount {
+                let storage = CatalogScope(account: catalogAccount, library: 0)
+                try? storage.write(libraryID, "selected-library", cache: true)
+            }
+        }
+    }
+    @Published private(set) var libraryProblem: String?
+    @Published private(set) var usingCachedLibraries = false
+    private var libraryRequestID: UUID?
 
     /// Fetch the list once, or again when something has changed it.
     ///
@@ -180,24 +213,55 @@ final class Session: ObservableObject {
     /// its own copy, and a shelf that still reads as its old name in the bar
     /// looks like a save that did not happen.
     func loadLibraries(force: Bool = false) async {
-        guard force || libraries.isEmpty, let client else { return }
-        libraries = (try? await client.libraries()) ?? []
-        // A library id belongs to one instance. Kept across a switch it names a
-        // shelf the new server has never heard of, which reads as an empty
-        // catalogue rather than as the wrong question.
-        if libraryID == nil || !libraries.contains(where: { $0.id == libraryID }) {
-            libraryID = libraries.first?.id
+        guard force || libraries.isEmpty || usingCachedLibraries,
+              let client, let catalogAccount else { return }
+        let storage = CatalogScope(account: catalogAccount, library: 0)
+        let requestID = UUID()
+        libraryRequestID = requestID
+        libraryProblem = nil
+        let result: [Library]
+        do {
+            result = try await fetchLibraries(client)
+        } catch {
+            guard libraryRequestID == requestID, !Task.isCancelled else { return }
+            libraryProblem = error.localizedDescription
+            if (error as? APIClient.Failure)?.allowsCachedRead == true {
+                usingCachedLibraries = true
+                if libraries.isEmpty, let saved = storage.read([Library].self, "libraries", cache: true) {
+                    setLibraries(saved, preferred: storage.read(Int.self, "selected-library", cache: true))
+                }
+            } else {
+                libraries = []
+                libraryID = nil
+            }
+            return
         }
+        guard libraryRequestID == requestID, !Task.isCancelled else { return }
+        try? storage.write(result, "libraries", cache: true)
+        usingCachedLibraries = false
+        setLibraries(result, preferred: storage.read(Int.self, "selected-library", cache: true))
+    }
+
+    private func setLibraries(_ result: [Library], preferred: Int?) {
+        libraries = result
+        let selected = libraryID ?? preferred
+        libraryID = result.contains(where: { $0.id == selected }) ? selected : result.first?.id
+    }
+
+    private func resetLibraries() {
+        libraryRequestID = nil
+        libraryProblem = nil
+        usingCachedLibraries = false
+        libraryID = nil
+        libraries = []
     }
 
     /// Sign in, adding this instance to the list or replacing its entry.
     ///
-    /// Matched on address rather than added blindly: signing in again to a shelf
-    /// already listed is somebody fixing an expired token, and a second row for
-    /// the same server would be two entries that look identical and behave
-    /// differently.
-    func signIn(address: String, token: String, accountName: String) throws {
-        let existing = servers.first { $0.address == address }
+    /// Reuse storage only when both the normalized server and verified user ID match.
+    /// Older saved sessions have no verified user ID and keep their original storage.
+    func signIn(address: String, token: String, accountName: String, userID: Int) throws {
+        let existing = servers.first { APIClient.apiRoot(from: $0.address) == APIClient.apiRoot(from: address) && $0.userID == userID }
         let id = existing?.id ?? UUID()
         try Keychain.store(token, for: id)
 
@@ -206,12 +270,14 @@ final class Session: ObservableObject {
             copy.isCurrent = false
             return copy
         }
-        let entry = Server(id: id, address: address, accountName: accountName, isCurrent: true)
+        let entry = Server(id: id, address: address, accountName: accountName, isCurrent: true, userID: userID)
         if let index = rows.firstIndex(where: { $0.id == id }) {
             rows[index] = entry
         } else {
             rows.append(entry)
         }
+        let changedServer = currentServerID != id
+        if changedServer { resetLibraries() } else { libraryRequestID = nil }
         servers = rows
         currentServerID = id
         Self.saveServers(rows, defaults)
@@ -220,6 +286,7 @@ final class Session: ObservableObject {
         self.accountName = accountName
         self.token = token
         endedReason = nil
+        if changedServer { Task { await loadLibraries() } }
     }
 
     /// Switch to another instance already signed in to.
@@ -228,16 +295,7 @@ final class Session: ObservableObject {
     /// carrying it across would ask a different server about a shelf it has
     /// never heard of.
     func use(_ server: Server) {
-        // Two layers, and only one was being unwrapped.
-        //
-        // `read` returns `String?` and `try?` wraps that again, so `let token`
-        // took off the outer one and left `String?` - which `!= nil` then
-        // compared as a non-optional and always found true. A row whose token
-        // had gone passed the guard it exists to fail.
-        //
-        // `??` flattens both: a throw and a missing entry are the same thing
-        // here, which is "there is no token".
-        guard let token = (try? Keychain.read(for: server.id)) ?? nil,
+        guard let token = try? Keychain.read(for: server.id),
               !token.isEmpty else {
             // A row whose token has gone is worse than no row: it looks signed
             // in and fails on the first request. Dropped, and the person is left
@@ -255,9 +313,8 @@ final class Session: ObservableObject {
 
         address = server.address
         accountName = server.accountName
-        self.token = (try? Keychain.read(for: server.id)) ?? nil
-        libraryID = nil
-        libraries = []
+        self.token = token
+        resetLibraries()
         endedReason = nil
 
         // Fetched here rather than left to whichever screen notices.
@@ -270,7 +327,14 @@ final class Session: ObservableObject {
     }
 
     /// Remove an instance, and its token with it.
+    func refreshLoanReminders() async {
+        guard let account = catalogAccount, let client else { return }
+        await LoanReminders.shared.refresh(account: account, client: client) { self.catalogAccount == account }
+    }
+
     func forget(_ server: Server) {
+        CatalogScope.clearCache(for: server.catalogAccount)
+        LoanReminders.shared.cancel(account: server.catalogAccount)
         try? Keychain.delete(for: server.id)
         var rows = servers.filter { $0.id != server.id }
         servers = rows
@@ -289,8 +353,7 @@ final class Session: ObservableObject {
             address = nil
             accountName = nil
             token = nil
-            libraryID = nil
-            libraries = []
+            resetLibraries()
         }
         Self.saveServers(servers, defaults)
     }
@@ -322,14 +385,14 @@ final class Session: ObservableObject {
     func signOut() {
         guard let current = servers.first(where: { $0.id == currentServerID }) else {
             // Nothing in the list - the single-session state, or already out.
+            CatalogScope.clearCache(for: Self.legacyID)
             try? Keychain.delete(for: Self.legacyID)
             defaults.removeObject(forKey: Self.addressKey)
             defaults.removeObject(forKey: Self.accountKey)
             address = nil
             accountName = nil
             token = nil
-            libraries = []
-            libraryID = nil
+            resetLibraries()
             return
         }
         forget(current)

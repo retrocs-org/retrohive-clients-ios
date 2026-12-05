@@ -60,7 +60,7 @@ struct LoginResponse: Decodable {
 // MARK: - Reading
 
 /// A library, as the switcher needs it.
-struct Library: Decodable, Identifiable, Hashable {
+struct Library: Codable, Identifiable, Hashable {
     let id: Int
     let name: String
     let slug: String?
@@ -158,7 +158,7 @@ struct AdminLibrary: Decodable, Identifiable, Hashable {
 }
 
 /// A named thing with an id - a platform, a category, a company.
-struct Ref: Decodable, Hashable {
+struct Ref: Codable, Hashable {
     let id: Int?
     let name: String?
 }
@@ -169,7 +169,7 @@ struct Ref: Decodable, Hashable {
 /// came back is a photograph of this copy or a stock picture of the format -
 /// worth keeping, because a shelf of identical stock images looks like a shelf
 /// of photographs until somebody notices.
-struct Cover: Decodable, Hashable {
+struct Cover: Codable, Hashable {
     let thumb: String?
     let display: String?
     let source: String?
@@ -178,7 +178,7 @@ struct Cover: Decodable, Hashable {
 }
 
 /// A place something is kept, for the picker on the edit sheet.
-struct Location: Decodable, Identifiable, Hashable {
+struct Location: Codable, Identifiable, Hashable {
     let id: Int
     let name: String
     /// What it is called, all the way down: "Retroway 22 › Basement › Shelf 1".
@@ -203,7 +203,7 @@ struct Location: Decodable, Identifiable, Hashable {
 /// it, and whether they still have it. Everything else - platform, category,
 /// title, artwork - is desk work with pickers behind it, and belongs on the web
 /// client until these apps are full clients.
-enum Condition: String, CaseIterable, Identifiable {
+enum Condition: String, Codable, CaseIterable, Identifiable {
     case unknown, mint, near_mint, very_good, good, fair, poor
     var id: String { rawValue }
     var label: String {
@@ -219,7 +219,7 @@ enum Condition: String, CaseIterable, Identifiable {
     }
 }
 
-enum Status: String, CaseIterable, Identifiable {
+enum Status: String, Codable, CaseIterable, Identifiable {
     case owned, wishlist, ordered, sold
     var id: String { rawValue }
     var label: String {
@@ -233,7 +233,7 @@ enum Status: String, CaseIterable, Identifiable {
 }
 
 /// One entry, as much of it as a read-only browser shows.
-struct Item: Decodable, Identifiable, Hashable {
+struct Item: Codable, Identifiable, Hashable {
     let id: Int
     let title: String
     let subtitle: String?
@@ -247,6 +247,7 @@ struct Item: Decodable, Identifiable, Hashable {
     /// what a search does - a row is otherwise obviously in the tab it is under.
     let domain: String?
     let conditionLabel: String?
+    let hasBox: Bool?
     let notes: String?
     /// Free labels on this copy: "big box", "needs a case".
     ///
@@ -255,12 +256,15 @@ struct Item: Decodable, Identifiable, Hashable {
     /// a category: nobody has to agree on it first.
     let tags: [String]?
     let barcode: String?
+    let catalogNumber: String?
     let description: String?
     let platform: Ref?
+    let library: Ref?
     let category: Ref?
     let developer: Ref?
     let publisher: Ref?
     let location: Place?
+    let locationPosition: String?
     let cover: Cover?
 
     // The raw values, for an editor that has to show what is set rather than
@@ -322,7 +326,7 @@ struct Item: Decodable, Identifiable, Hashable {
     let soldOn: String?
     let soldCurrency: String?
 
-    struct Place: Decodable, Hashable {
+    struct Place: Codable, Hashable {
         let id: Int?
         let name: String?
         let path: String?
@@ -557,7 +561,7 @@ struct Notice: Identifiable {
 }
 
 /// What a copy in this condition fetches, as somebody observed it.
-struct Valuation: Decodable, Hashable {
+struct Valuation: Codable, Hashable {
     let amount: Double
     let currency: String
     /// Which condition the price is for - already matched to this entry's own
@@ -580,7 +584,7 @@ struct Valuation: Decodable, Hashable {
     /// dollars, which the screen has to admit rather than paper over.
     let shown: Converted?
 
-    struct Converted: Decodable, Hashable {
+    struct Converted: Codable, Hashable {
         let amount: Double
         let currency: String
         let rate: Double?
@@ -853,7 +857,7 @@ struct ItemLinks: Decodable {
 ///
 /// `added` is the one a phone actually wants - somebody who has just catalogued
 /// five things at a fair wants to see those five, and alphabetical buries them.
-enum SortOrder: String, CaseIterable, Identifiable, Sendable {
+enum SortOrder: String, Codable, CaseIterable, Identifiable, Sendable {
     case title
     case added
     case updated

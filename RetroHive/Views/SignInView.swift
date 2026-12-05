@@ -170,7 +170,7 @@ struct SignInView: View {
                     password: password,
                     device: device)
                 try session.signIn(address: address, token: answer.token,
-                                   accountName: answer.user.name)
+                                   accountName: answer.user.name, userID: answer.user.id)
                 // Only after it is stored. Clearing the field first and then
                 // failing to store would leave somebody looking at an empty
                 // form with no idea whether it worked.

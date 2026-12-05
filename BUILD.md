@@ -51,26 +51,12 @@ the next generate discards that.
 3. **Drag in** `App/` and `RetroHive/` from this folder, with **Add to target: RetroHive**
    ticked.
 
-4. **Add GRDB.** File → Add Package Dependencies…
-   ```
-   https://github.com/groue/GRDB.swift
-   ```
-   Up to Next Major from `6.29.0`. Add the **GRDB** product to the app target.
+4. **Deployment target:** iOS 17. The app has no package dependencies.
 
-5. **Deployment target: iOS 17.**
+5. Match the app target's Info.plist settings, resources, and Keychain entitlements in
+   [project.yml](project.yml).
 
 6. **⌘R.**
-
-## The App Group
-
-Neither path adds it, and nothing needs it yet: without the group the database falls back to
-Application Support and the app works exactly the same. It is what a widget will need, and the
-file is put there from the first version so that nobody has to migrate a database off somebody
-else's phone later.
-
-To add it: target → Signing & Capabilities → **+ Capability** → App Groups →
-`group.se.retrohive`. That needs a signing team, which is why it is not on by default — the
-simulator does not need one.
 
 ## Signing in from the simulator
 
@@ -84,16 +70,9 @@ Username and password, or a token from **App access** on the web.
 
 ### Against a server on your own machine
 
-`localhost` in the simulator means the simulator, not your Mac. Use the Mac's address on the
-LAN — `http://192.168.1.20:8080` — and, because that is plain HTTP, add an exception in the app
-target's Info tab:
-
-```
-App Transport Security Settings
-  └── Allow Arbitrary Loads   YES      ← development only, remove before shipping
-```
-
-Nothing is needed for a real Let's Encrypt certificate.
+Serve the local instance over HTTPS, directly or through a reverse proxy. Enter its HTTPS URL
+with a hostname that resolves from the simulator and matches a certificate trusted by it. The
+client rejects plain HTTP addresses before it connects.
 
 ## Tests
 
@@ -123,3 +102,24 @@ turned up the first time it did:
 
 Both were the kind of thing only running finds: neither stops the compiler, and neither shows
 up in a decoding test written from the same understanding as the code.
+
+## App Store builds
+
+Needs a paid Apple Developer team; a free one can build to a phone but not
+archive for the store.
+
+```sh
+make bump-build                          # App Store Connect refuses a build number it has seen
+make archive TEAM=ABCDE12345             # dist/ios/RetroHive.xcarchive
+make upload  TEAM=ABCDE12345 ASC_KEY_ID=XXXXXXXXXX ASC_ISSUER_ID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+```
+
+`make upload` exports the archive for distribution and uploads it in one step,
+authenticated with an App Store Connect API key rather than an Apple ID: App
+Store Connect › Users and Access › Integrations › App Store Connect API, a key
+with the App Manager role. The `.p8` downloads once - keep it at
+`~/.appstoreconnect/private_keys/AuthKey_<KEY_ID>.p8`, or pass `ASC_KEY_PATH=`.
+Never commit it.
+
+The build shows in TestFlight once Apple has processed it, usually within
+half an hour. Submitting it for review is still done in App Store Connect.

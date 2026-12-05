@@ -1,0 +1,14 @@
+{
+  "name": "retrohive-clients-ios",
+  "title": "RetroHive for iOS",
+  "github": "https://github.com/retrocs-org/retrohive-clients-ios",
+  "build_file": "BUILD",
+  "version_files": [
+    {"path": "project.yml", "pattern": "^\\s*MARKETING_VERSION:\\s*\"([^\"]+)\""}
+  ],
+  "checks": [
+    {"run": ["make", "lint"], "requires": ["swiftlint"]},
+    {"run": ["make", "build"], "requires": ["xcodegen", "xcodebuild"]}
+  ],
+  "archives": ["tar.gz"]
+}

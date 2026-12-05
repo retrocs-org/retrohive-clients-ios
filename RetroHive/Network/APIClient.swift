@@ -27,6 +27,22 @@ struct APIClient {
         /// forever against a wall.
         case signedOut(String)
 
+        var writeWasRejected: Bool {
+            switch self {
+            case .signedOut, .badURL: return true
+            case let .http(code, _): return (400..<500).contains(code) && code != 408
+            default: return false
+            }
+        }
+
+        var allowsCachedRead: Bool {
+            switch self {
+            case .transport: return true
+            case let .http(code, _): return (500...599).contains(code)
+            default: return false
+            }
+        }
+
         var errorDescription: String? {
             switch self {
             case .badURL:
@@ -348,13 +364,20 @@ struct APIClient {
     /// what is on the shelf or paid for, and deliberately not what is wanted.
     func items(domain: Domain?, libraryID: Int?, search: String, page: Int,
                status: Status? = nil, sort: SortOrder = .title,
-               platform: String? = nil)
+               platform: String? = nil, missingParts: Bool = false,
+               locationID: Int? = nil, allStatuses: Bool = false,
+               condition: Condition? = nil, unboxed: Bool = false)
         async throws -> (items: [Item], pages: Int) {
         var query = [
             URLQueryItem(name: "page", value: String(page)),
             URLQueryItem(name: "per_page", value: "40"),
         ]
-        if let status { query.append(URLQueryItem(name: "status", value: status.rawValue)) }
+        if allStatuses { query.append(URLQueryItem(name: "status", value: "all")) }
+        if let locationID { query.append(URLQueryItem(name: "location", value: String(locationID))) }
+        if let condition { query.append(URLQueryItem(name: "condition", value: condition.rawValue)) }
+        if unboxed { query.append(URLQueryItem(name: "has_box", value: "0")) }
+        if missingParts { query.append(URLQueryItem(name: "missing_parts", value: "1")) }
+        if let status, !allStatuses { query.append(URLQueryItem(name: "status", value: status.rawValue)) }
         // Sent even for title, which is the engine's default anyway: a request
         // that says what it wants is one somebody reading a log can understand
         // without knowing what the server assumes.
@@ -1031,7 +1054,7 @@ struct APIClient {
     /// filename from, and the base64 path would mean holding the whole image in
     /// a JSON string.
     func uploadImage(itemID: Int, data: Data, filename: String,
-                     kind: ImageKind, caption: String) async throws -> [ItemImage] {
+                     kind: ImageKind, caption: String, operationID: UUID? = nil) async throws -> [ItemImage] {
         let boundary = "rh-" + UUID().uuidString
         var body = Data()
 
@@ -1066,6 +1089,7 @@ struct APIClient {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if let operationID { req.setValue(operationID.uuidString, forHTTPHeaderField: "Idempotency-Key") }
         req.httpBody = body
 
         let envelope: Envelope<[ItemImage]> = try await send(req, as: Envelope<[ItemImage]>.self)
@@ -1106,8 +1130,17 @@ struct APIClient {
     /// Title, library, platform and category are what the engine requires; the
     /// rest of the form is optional and left out when it was not filled in,
     /// rather than sent empty.
-    func createItem(_ fields: [String: Any]) async throws -> Item {
-        let req = try request("POST", "items", body: fields)
+    func supportsIdempotentWrites() async throws -> Bool {
+        struct Capabilities: Decodable {
+            let idempotentCatalogWrites: Bool?
+        }
+        let response = try await send(request("GET", "meta"), as: Envelope<Capabilities>.self)
+        return response.data.idempotentCatalogWrites == true
+    }
+
+    func createItem(_ fields: [String: Any], operationID: UUID? = nil) async throws -> Item {
+        var req = try request("POST", "items", body: fields)
+        if let operationID { req.setValue(operationID.uuidString, forHTTPHeaderField: "Idempotency-Key") }
         let envelope: Envelope<Item> = try await send(req, as: Envelope<Item>.self)
         return envelope.data
     }
@@ -1126,6 +1159,84 @@ struct APIClient {
         let req = try request("PATCH", "items/\(id)", body: changes)
         let envelope: Envelope<Item> = try await send(req, as: Envelope<Item>.self)
         return envelope.data
+    }
+
+    func supportsLibraryActivityTools() async throws -> Bool {
+        struct Capabilities: Decodable { let libraryActivityTools: Bool? }
+        return try await send(request("GET", "meta"), as: Envelope<Capabilities>.self).data.libraryActivityTools == true
+    }
+
+    func updateReviewedLoan(_ loan: ItemLoan, dueOn: String?, returning: Bool) async throws {
+        var body: [String: Any] = [
+            "expected_lent_at": loan.lentAt,
+            "expected_due_on": loan.dueOn as Any? ?? NSNull(),
+        ]
+        if returning { body["borrower"] = NSNull() }
+        else { body["due_on"] = dueOn as Any? ?? NSNull() }
+        let req = try request("PATCH", "items/\(loan.itemId)/loan", body: body)
+        _ = try await send(req, as: Envelope<ItemLoan?>.self)
+    }
+
+    func libraryActivity(libraryID: Int, item: String = "", actor: String = "", kind: String = "",
+                         batch: UUID? = nil, before: Int? = nil) async throws -> [ItemActivity] {
+        var query = [("item", item), ("actor", actor), ("kind", kind)].compactMap { name, raw in
+            let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return value.isEmpty ? nil : URLQueryItem(name: name, value: value)
+        }
+        if let batch { query.append(URLQueryItem(name: "batch", value: batch.uuidString)) }
+        if let before { query.append(URLQueryItem(name: "before_id", value: String(before))) }
+        let req = try request("GET", "libraries/\(libraryID)/activity", query: query)
+        return try await send(req, as: Envelope<[ItemActivity]>.self).data
+    }
+
+    func supportsShelfActivity() async throws -> Bool {
+        struct Capabilities: Decodable { let shelfActivity: Bool? }
+        return try await send(request("GET", "meta"), as: Envelope<Capabilities>.self).data.shelfActivity == true
+    }
+
+    func loan(itemID: Int) async throws -> ItemLoan? {
+        let req = try request("GET", "items/\(itemID)/loan")
+        return try await send(req, as: Envelope<ItemLoan?>.self).data
+    }
+
+    func loans(libraryID: Int) async throws -> [ItemLoan] {
+        let req = try request("GET", "libraries/\(libraryID)/loans")
+        return try await send(req, as: Envelope<[ItemLoan]>.self).data
+    }
+
+    func updateLoan(itemID: Int, borrower: String?, dueOn: String? = nil) async throws -> ItemLoan? {
+        let body: [String: Any] = ["borrower": borrower as Any? ?? NSNull(), "due_on": dueOn as Any? ?? NSNull()]
+        let req = try request("PATCH", "items/\(itemID)/loan", body: body)
+        return try await send(req, as: Envelope<ItemLoan?>.self).data
+    }
+
+    func activity(itemID: Int, before: Int? = nil, batch: UUID? = nil) async throws -> [ItemActivity] {
+        var query: [URLQueryItem] = []
+        if let before { query.append(URLQueryItem(name: "before_id", value: String(before))) }
+        if let batch { query.append(URLQueryItem(name: "batch", value: batch.uuidString)) }
+        let req = try request("GET", "items/\(itemID)/activity", query: query)
+        return try await send(req, as: Envelope<[ItemActivity]>.self).data
+    }
+
+    func undoActivity(itemID: Int, eventID: Int) async throws -> Item {
+        let req = try request("POST", "items/\(itemID)/activity/\(eventID)/undo")
+        return try await send(req, as: Envelope<Item>.self).data
+    }
+
+    func supportsSetCompleteness() async throws -> Bool {
+        struct Capabilities: Decodable { let setCompleteness: Bool? }
+        return try await send(request("GET", "meta"), as: Envelope<Capabilities>.self).data.setCompleteness == true
+    }
+
+    func setParts(itemID: Int) async throws -> [SetPart] {
+        let req = try request("GET", "items/\(itemID)/set-parts")
+        return try await send(req, as: Envelope<[SetPart]>.self).data
+    }
+
+    func updateSetParts(itemID: Int, parts: [SetPart]) async throws -> [SetPart] {
+        let body = ["parts": parts.map { ["label": $0.label, "present": $0.present] as [String: Any] }]
+        let req = try request("PATCH", "items/\(itemID)/set-parts", body: body)
+        return try await send(req, as: Envelope<[SetPart]>.self).data
     }
 
     func item(id: Int) async throws -> Item {
